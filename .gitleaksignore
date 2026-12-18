@@ -1,0 +1,2 @@
+# False positive: a metric name (p95_latency_ms) in a code example, not a key.
+e75d396950f480b0c5d539a52d6278c9ecbce803:docs/CODESPACES.md:generic-api-key:70
