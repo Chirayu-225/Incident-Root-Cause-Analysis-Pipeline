@@ -1,11 +1,11 @@
 {
   "name": "SDE1 recording",
-  "image": "mcr.microsoft.com/devcontainers/python:3.11",
+  "image": "mcr.microsoft.com/devcontainers/python:3.11-bookworm",
   "features": {
-    "ghcr.io/devcontainers/features/docker-in-docker:2": {}
+    "ghcr.io/devcontainers/features/docker-in-docker:2": { "moby": false }
   },
   "hostRequirements": {
-    "cpus": 4
+    "cpus": 2
   },
   "postCreateCommand": "python -m venv .venv && .venv/bin/pip install --upgrade pip && .venv/bin/pip install -e '.[dev]'",
   "forwardPorts": [8000, 9090, 3100, 3200],
