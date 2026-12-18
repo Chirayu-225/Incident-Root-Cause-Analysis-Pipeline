@@ -1,8 +1,7 @@
 """Live backend: fixed query templates against Prometheus, Loki and Tempo.
 
-UNTESTED until the Docker stack runs. The parity test (tests/test_parity.py)
-is the check that this backend matches SnapshotBackend. Expect to adjust
-label names and response parsing in week 2.
+The parity test (tests/test_parity.py) checks that this backend matches SnapshotBackend.
+Traces: both backends expose only the trace universe (see rca/trace_universe.py).
 """
 from __future__ import annotations
 
@@ -15,6 +14,7 @@ import httpx
 
 from rca.backends.base import TelemetryBackend
 from rca.config import ROOT, settings
+from rca.trace_universe import TRACE_LIMIT, in_universe
 
 LEVEL_NAMES = {"DEBUG": ["DEBUG"], "INFO": ["INFO"], "WARN": ["WARN", "WARNING"], "ERROR": ["ERROR", "CRITICAL"]}
 
@@ -45,9 +45,10 @@ class LiveBackend(TelemetryBackend):
         cfg = settings()["live"]
         self.prom, self.loki, self.tempo = cfg["prometheus_url"], cfg["loki_url"], cfg["tempo_url"]
         self.ledger = ROOT / cfg["deploy_ledger"]
-        self.http = httpx.Client(timeout=30)
+        self.http = httpx.Client(timeout=180)
         self.cutoff_ts = int(alert_ts)
         self._alert = {"ts": int(alert_ts), "text": alert_text, "window_start": int(window_start)}
+        self._err_cache: dict[tuple[int, int], set[str]] = {}
 
     def alert(self) -> dict:
         return dict(self._alert)
@@ -84,24 +85,52 @@ class LiveBackend(TelemetryBackend):
                              "severity": sev, "message": line, "trace_id": labels.get("trace_id") or None})
         return rows
 
-    # Tempo: TraceQL search
+    # Tempo: search returns trace IDs and the matching spans. Never cut silently.
+    def _search(self, params: dict) -> list[dict]:
+        traces = self._get(f"{self.tempo}/api/search", {**params, "limit": TRACE_LIMIT}).get("traces", [])
+        if len(traces) >= TRACE_LIMIT:
+            raise RuntimeError(f"Tempo search reached the limit of {TRACE_LIMIT} traces; shorten the window")
+        return traces
+
+    def _error_trace_ids(self, s, e) -> set[str]:
+        if (s, e) not in self._err_cache:
+            found = self._search({"q": "{ status = error }", "start": s, "end": e, "spss": 1})
+            self._err_cache[(s, e)] = {_hex_id(t["traceID"]).rjust(32, "0") for t in found}
+        return self._err_cache[(s, e)]
+
+    def universe_trace_ids(self, s, e) -> list[str]:
+        """All trace IDs in the window that belong to the trace universe."""
+        errs = self._error_trace_ids(s, e)
+        ids = {_hex_id(t["traceID"]).rjust(32, "0") for t in self._search({"start": s, "end": e})}
+        return sorted(t for t in ids if in_universe(t, errs))
+
     def _find_traces(self, service, min_duration_ms, status, s, e):
         cond = [f'resource.service.name = "{service}"', f"duration >= {int(min_duration_ms)}ms"]
-        if status != "any":
-            cond.append(f"status = {status}")
-        data = self._get(f"{self.tempo}/api/search", {
-            "q": "{ " + " && ".join(cond) + " }", "start": s, "end": e, "limit": 500, "spss": 3})
+        if status == "error":
+            cond.append("status = error")
+        elif status == "ok":
+            cond.append("status != error")
+        found = self._search({"q": "{ " + " && ".join(cond) + " } | select(name, status)",
+                              "start": s, "end": e, "spss": 100})
+        errs = self._error_trace_ids(s, e)
         out = []
-        for t in data.get("traces", []):
-            spans = [sp for ss in t.get("spanSets", []) for sp in ss.get("spans", [])]
-            best = max(spans, key=lambda sp: int(sp.get("durationNanos", 0)), default=None)
-            out.append({
-                "trace_id": _hex_id(t["traceID"]).rjust(32, "0"),
-                "span_name": (best or {}).get("name") or t.get("rootTraceName", ""),
-                "duration_ms": int((best or {}).get("durationNanos", 0)) / 1e6 if best else t.get("durationMs", 0),
-                "status": "error" if status == "error" else ("ok" if status == "ok" else "any"),
-                "start_ts": int((best or t).get("startTimeUnixNano", 0)) / 1e9,
-            })
+        for t in found:
+            tid = _hex_id(t["traceID"]).rjust(32, "0")
+            if not in_universe(tid, errs):
+                continue
+            best = None
+            for ss in t.get("spanSets") or [t.get("spanSet") or {}]:
+                for sp in ss.get("spans", []):
+                    start = int(sp["startTimeUnixNano"]) / 1e9
+                    dur = int(sp.get("durationNanos", 0)) / 1e6
+                    st = "error" if _attr(sp.get("attributes"), "status") == "error" else "ok"
+                    if not (s <= start <= e) or dur < min_duration_ms or (status != "any" and st != status):
+                        continue
+                    if best is None or dur > best["duration_ms"]:  # one row per trace: its slowest matching span
+                        best = {"trace_id": tid, "span_name": sp.get("name", ""), "duration_ms": dur,
+                                "status": st, "start_ts": start}
+            if best:
+                out.append(best)
         return out
 
     def _trace_spans(self, trace_id):

@@ -2,6 +2,7 @@
 
 It reads through LiveBackend, so the snapshot holds the same grid-aligned
 values the live tools return. That is what makes the parity test pass.
+Traces: only the trace universe is saved (see rca/trace_universe.py).
 """
 from __future__ import annotations
 
@@ -11,7 +12,7 @@ from rca.backends.live import LiveBackend
 from rca.config import settings
 from rca.snapshot.writer import SnapshotWriter
 
-MAX_TRACES = 400
+MAX_TRACES = 8000  # the export stops with an error above this; it never cuts silently
 
 
 def export(path: Path, *, scenario_id: str, split: str, alert_ts: int, alert_text: str, window_start: int,
@@ -31,12 +32,11 @@ def export(path: Path, *, scenario_id: str, split: str, alert_ts: int, alert_tex
             rows = live._logs("any", ("DEBUG", "INFO", "WARN", "ERROR"), "", t0, min(t0 + 59, e))
             w.add_logs([(r["ts"], r["service"], r["severity"], r["message"], r["trace_id"], None) for r in rows])
 
-        seen: set[str] = set()
-        for svc in ("api-service", "order-service", "worker-service"):
-            for st in ("error", "any"):
-                for t in live._find_traces(svc, 0, st, s, e):
-                    seen.add(t["trace_id"])
-        for tid in sorted(seen)[:MAX_TRACES]:
+        trace_ids = live.universe_trace_ids(s, e)
+        if len(trace_ids) > MAX_TRACES:
+            raise RuntimeError(f"{len(trace_ids)} traces in the universe; the limit is {MAX_TRACES}")
+        print(f"  saving {len(trace_ids)} traces", flush=True)
+        for tid in trace_ids:
             w.add_spans([(sp["trace_id"], sp["span_id"], sp["parent_id"], sp["service"], sp["name"],
                           sp["start_ts"], sp["duration_ms"], sp["status"]) for sp in live._trace_spans(tid)])
 
