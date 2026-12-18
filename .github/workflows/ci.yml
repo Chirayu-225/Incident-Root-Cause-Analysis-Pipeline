@@ -14,6 +14,7 @@ jobs:
       - run: pytest -q
       - run: python -m scripts.make_sample_snapshots
       - run: python -m rca.leakcheck snapshots/samples
+      - run: python -m rca.validity snapshots/samples
       - run: python -m rca.eval.runner --method rules
 
   secrets:

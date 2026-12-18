@@ -1,7 +1,7 @@
 # Shortcuts. On Windows without make, run the commands after each target directly.
 COMPOSE = docker compose --profile app --profile telemetry
 
-.PHONY: setup test samples leakcheck eval-rules eval-notools eval-agent up down load record-one check-snapshot
+.PHONY: setup test samples leakcheck eval-rules eval-notools eval-agent up down load record-one check-snapshot check-valid
 
 ID   ?= slow_db_query_v1
 SNAP ?= snapshots/recorded/$(ID).db
@@ -43,7 +43,13 @@ load:
 record-one:
 	python -m recorder.run_scenarios --only $(ID)
 
-# Leak check and parity test on one recorded file. Run it right after record-one, before anything resets the stack.
+# Validity rule on every recorded snapshot (exit code 1 if one is invalid). Needs no Docker.
+check-valid:
+	python -m rca.validity snapshots/recorded
+
+# Leak check, validity check and parity test on one recorded file. Run it right after record-one,
+# before anything resets the stack.
 check-snapshot:
 	python -m rca.leakcheck $(SNAP)
+	python -m rca.validity $(SNAP)
 	RCA_PARITY_SNAPSHOT=$(SNAP) pytest -q tests/test_parity.py
