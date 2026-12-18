@@ -1,0 +1,106 @@
+"""Run one method over snapshot files and score it.
+
+Examples:
+  python -m rca.eval.runner --method rules
+  python -m rca.eval.runner --method agent --split tune --runs 3
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import time
+from functools import partial
+from pathlib import Path
+
+from rca.agent.loop import run_agent
+from rca.backends.snapshot import SnapshotBackend
+from rca.config import ROOT, load_env, settings
+from rca.eval.baselines import llm_notools_baseline, rules_baseline
+from rca.eval.report import summarize
+from rca.eval.scoring import score
+from rca.llm.client import LLMClient, ScenarioTimeout
+from rca.snapshot.writer import read_truth
+
+METHODS = {
+    "rules": rules_baseline,
+    "llm_notools": llm_notools_baseline,
+    "agent": run_agent,
+    "agent_nodefense": partial(run_agent, defense=False),
+}
+NEEDS_LLM = {"llm_notools", "agent", "agent_nodefense"}
+
+
+def run(method: str, snapshots: Path, split: str, runs: int, out_dir: Path, offline: bool = False,
+        timeout_s: float | None = None) -> list[dict]:
+    load_env()
+    timeout_s = timeout_s or settings().get("scenario_timeout_s")
+    fn = METHODS[method]
+    llm = LLMClient(offline=offline) if method in NEEDS_LLM else None
+    files = sorted(snapshots.glob("*.db"))
+    if not files:
+        raise SystemExit(f"no snapshot files in {snapshots}")
+
+    out_dir.mkdir(parents=True, exist_ok=True)
+    trace_dir = out_dir / "traces" / method
+    trace_dir.mkdir(parents=True, exist_ok=True)
+    rows = []
+    with open(out_dir / f"{method}.jsonl", "w", encoding="utf-8") as fout:
+        for f in files:
+            backend = SnapshotBackend(f)
+            if split != "all" and backend.meta.get("split") != split:
+                continue
+            truth = read_truth(f)
+            for run_i in range(runs):
+                t0 = time.time()
+                if llm:
+                    llm.start_scenario(timeout_s)
+                try:
+                    out = fn(backend, llm)
+                except ScenarioTimeout as e:  # safety net: the method did not catch it
+                    out = {"report": None, "calls": [], "steps": 0, "error": f"timeout: {e}", "usage": {},
+                           "status": "timeout"}
+                finally:
+                    if llm:
+                        llm.end_scenario()
+                latency = round(time.time() - t0, 2)
+                row = {"scenario": backend.meta["scenario_id"], "fault_type": truth["fault_type"],
+                       "variation": truth["variation"], "method": method, "run": run_i,
+                       **score(out["report"], truth, out["calls"]),
+                       "steps": out["steps"], "latency_s": latency, "error": out["error"],
+                       "status": out.get("status", "ok"), "models": out["usage"].get("models", []),
+                       "fallback_used": bool(out["usage"].get("fallback_calls")),
+                       "usage": out["usage"], "report": out["report"]}
+                rows.append(row)
+                fout.write(json.dumps(row) + "\n")
+                (trace_dir / f"{row['scenario']}_run{run_i}.json").write_text(
+                    json.dumps({**row, "calls": out["calls"]}, indent=1), encoding="utf-8")
+                mark = {"timeout": "TMO", "budget": "BUD"}.get(row["status"]) or (
+                    "OK " if row["category_correct"] else "BAD")
+                got = (out["report"] or {}).get("root_cause_category")
+                print(f"[{mark}] {row['scenario']} run {run_i}: got {got}, "
+                      f"truth {truth['fault_type']}, evidence {row['evidence_validity']}, "
+                      f"status {row['status']}, models {row['models']}")
+                if row["fallback_used"]:
+                    print(f"[WARN] {row['scenario']} run {run_i}: the primary provider failed and the "
+                          f"fallback answered; see usage.log in the result file")
+    return rows
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--method", choices=sorted(METHODS), required=True)
+    ap.add_argument("--snapshots", default=str(ROOT / "snapshots" / "samples"))
+    ap.add_argument("--split", choices=["all", "tune", "holdout"], default="all")
+    ap.add_argument("--runs", type=int, default=1)
+    ap.add_argument("--out", default=str(ROOT / "results"))
+    ap.add_argument("--timeout", type=float, default=None, help="seconds per scenario (default: settings.yaml)")
+    ap.add_argument("--offline", action="store_true", help="use cached LLM replies only")
+    a = ap.parse_args()
+    rows = run(a.method, Path(a.snapshots), a.split, a.runs, Path(a.out), a.offline, a.timeout)
+    table = summarize(rows)
+    print("\n" + table)
+    (Path(a.out) / f"summary_{a.method}.md").write_text(table + "\n", encoding="utf-8")
+
+
+if __name__ == "__main__":
+    main()
