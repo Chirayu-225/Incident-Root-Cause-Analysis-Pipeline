@@ -1,0 +1,51 @@
+name: record-scenarios
+
+on:
+  workflow_dispatch:
+    inputs:
+      ids:
+        description: "Scenario IDs separated by spaces"
+        required: true
+      ref:
+        description: "Branch or tag to record from"
+        required: false
+        default: main
+
+permissions:
+  contents: read
+
+jobs:
+  record:
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install -e '.[dev]'
+      - name: Record and check each scenario
+        env:
+          IDS: ${{ inputs.ids }}
+        run: |
+          : > failures.txt
+          for id in $IDS; do
+            if ! [[ "$id" =~ ^[a-z_0-9]+$ ]]; then echo "bad id: $id" >> failures.txt; continue; fi
+            echo "::group::$id"
+            if make record-one ID="$id" && make check-snapshot ID="$id"; then echo "ok $id"; else echo "FAILED $id" >> failures.txt; fi
+            echo "::endgroup::"
+          done
+          { echo '### Validity'; echo '```'; python -m rca.validity snapshots/recorded || true; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          cat failures.txt
+          test ! -s failures.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: snapshots-${{ github.run_id }}
+          path: |
+            snapshots/recorded/*.db
+            failures.txt
+          if-no-files-found: warn
+          retention-days: 1
