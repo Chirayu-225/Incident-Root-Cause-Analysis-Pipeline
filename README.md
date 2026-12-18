@@ -34,9 +34,10 @@ source .venv/bin/activate          # Windows: .venv\Scripts\activate
 pip install -e ".[dev]"
 cp .env.example .env               # then add your Groq and Gemini keys
 
-pytest -q                                      # 17 tests
+pytest -q                                      # all tests (1 is skipped: it needs Docker)
 python -m scripts.make_sample_snapshots        # 4 hand-made snapshots
 python -m rca.leakcheck snapshots/samples      # no answer leaks
+python -m rca.validity snapshots/samples       # alert fired and fault visible
 python -m rca.eval.runner --method rules       # baseline 1
 python -m rca.eval.runner --method agent       # the agent (needs an API key)
 ```
@@ -68,3 +69,8 @@ Python, FastAPI, Postgres, Redis, Docker Compose, k6, Toxiproxy, OpenTelemetry, 
 - The demo system is small. Real systems have more services and more noise.
 - 50 scenarios give wide confidence intervals. The tables show them.
 - Free LLM models change over time. Every score names the model that made it.
+- A recorded scenario counts only if it is valid: its alert fired and the fault is visible in at least one
+  signal (`docs/validity-rule.md`). Invalid scenarios are not scored. The report lists each one with the
+  reason and gives the count, so the number of scored scenarios can be below 50.
+- The holdout differs from tune in fault strength and traffic level (and in the target service for some
+  faults), so a good tune score does not guarantee the same score on the holdout.

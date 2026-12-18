@@ -23,7 +23,7 @@ In the Codespace terminal:
 ```bash
 source .venv/bin/activate
 docker --version && docker compose version
-pytest -q          # 83 passed, 1 skipped
+pytest -q          # all pass, 1 skipped (the parity test)
 ```
 
 ## 2. Start the app and the telemetry
@@ -94,8 +94,10 @@ the live telemetry of the same window.
 make check-snapshot ID=slow_db_query_v1
 ```
 
-It runs `python -m rca.leakcheck` on the file, then `RCA_PARITY_SNAPSHOT=<file> pytest tests/test_parity.py`.
-Both must pass before you record the other scenarios. To run the parity test by hand:
+It runs `python -m rca.leakcheck` on the file, then `python -m rca.validity` (the validity rule, see
+`docs/validity-rule.md`), then `RCA_PARITY_SNAPSHOT=<file> pytest tests/test_parity.py`.
+All three must pass before you record the other scenarios. `make check-valid` runs the validity rule on every
+recorded file. To run the parity test by hand:
 
 ```bash
 RCA_PARITY_SNAPSHOT=snapshots/recorded/slow_db_query_v1.db pytest -q tests/test_parity.py
