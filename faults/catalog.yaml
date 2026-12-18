@@ -20,6 +20,33 @@
 # Steps may use {name} placeholders. They are filled from `service` and from the parameters above.
 # A step value that is only a placeholder keeps its type (a number stays a number).
 
+# Validity rule (docs/validity-rule.md). A recorded scenario is valid only if its alert matches and at least
+# one `symptom` signal of its fault moves clearly from the pre-fault baseline. Decided before the holdout is recorded.
+#
+# Signal fields:
+#   kind       metric | log | span
+#   basis      alert   - the number is the one in the alert text (for example "above 1 s")
+#              derived - computed from the injected setting, never measured
+#              guess   - no solid basis
+#   todo       true on every signal whose number is not from an alert. Calibrate it on TUNE recordings only
+#              (never on the holdout and never with an agent result), then set status to "frozen".
+#   threshold  a number, or one number per strength level
+#   metric     stat (max|min|mean|last) of the fault window against the baseline mean:
+#              compare ratio = stat / baseline (up: >= threshold, down: <= threshold)
+#              compare absolute = stat crosses the threshold and the baseline was on the other side
+#   log        at least `threshold` lines (severity or higher, containing one of `patterns`) in the fault window,
+#              and a rate at least log_rate_ratio times the baseline rate
+#   span       measure p95_duration_ms | error_share of the service's spans, compared like a metric
+# {service} is the scenario's target service.
+validity:
+  version: 1
+  status: draft                 # TODO: set to "frozen" before the holdout is recorded
+  alert_min_after_fault_s: 60   # TODO(guess): the alert is at least this long after the fault starts
+  alert_slack_s: 120            # TODO(guess): and at most fault_s + this (the injector recreates containers)
+  baseline_skip_s: 60           # ignore the first minute of the window: the [1m] rate windows are still filling
+  min_points: 4                 # TODO(guess): fewest metric points in the baseline and in the fault window
+  log_rate_ratio: 3             # TODO(guess): log rate in the fault window vs the baseline rate
+
 # Words that must never appear in data the agent can read.
 leak_terms: [inject, fault, chaos, toxiproxy, toxic, experiment, scenario, ground truth, drop index]
 
@@ -35,6 +62,12 @@ faults:
       0.4: {kept: 30000}
       0.7: {kept: 15000}
       1.0: {kept: 0}
+    symptom:
+      signals:
+    # strength = share of slow order lookups. Only the alert threshold is solid; the rest is unmeasured.
+      - {id: db_p95, kind: metric, service: postgres, metric: p95_latency_ms, stat: max, compare: ratio, direction: up, threshold: 5, basis: guess, todo: true}
+      - {id: api_p95, kind: metric, service: api-service, metric: p95_latency_ms, stat: max, compare: absolute, direction: up, threshold: 1000, basis: alert}
+      - {id: slow_log, kind: log, service: order-service, severity: WARN, patterns: ["took"], threshold: 3, basis: guess, todo: true}
     inject:
       - {type: sql, sql: "DROP INDEX IF EXISTS orders_customer_idx"}
       - {type: sql, sql: "CREATE INDEX orders_customer_idx ON orders (customer_id) WHERE customer_id < {kept}"}
@@ -52,6 +85,13 @@ faults:
       0.4: {pool: 5}
       0.7: {pool: 3}
       1.0: {pool: 2}
+    symptom:
+      signals:
+    # pool thresholds equal the configured pool size per strength (derived). Whether a pool this size ever fills
+    # at 12-35 requests per second is not known: that is what this check will show.
+      - {id: pool_in_use, kind: metric, service: "{service}", metric: db_pool_in_use, stat: max, compare: absolute, direction: up, threshold: {0.4: 5, 0.7: 3, 1.0: 2}, basis: derived, todo: true}
+      - {id: pool_log, kind: log, service: "{service}", severity: ERROR, patterns: ["database connection"], threshold: 5, basis: guess, todo: true}
+      - {id: api_errors, kind: metric, service: api-service, metric: error_rate, stat: max, compare: absolute, direction: up, threshold: 0.05, basis: alert}
     inject:
       - {type: env, service: "{service}", vars: {DB_POOL_SIZE: "{pool}"}}
       - {type: ledger, service: "{service}", kind: config, detail: "environment updated: DB_POOL_SIZE"}
@@ -69,6 +109,10 @@ faults:
       0.4: {mb: 1.5}
       0.7: {mb: 2.5}
       1.0: {mb: 4.0}
+    symptom:
+      signals:
+    # api-service has a 256 MB limit over a 160 MB baseline, so its ratio cannot pass about 1.6.
+      - {id: mem, kind: metric, service: "{service}", metric: memory_mb, stat: max, compare: ratio, direction: up, threshold: 1.3, basis: guess, todo: true}
     inject:
       - {type: ctl, service: "{service}", body: {retain: true, retain_mb: "{mb}"}}
     stop:
@@ -84,6 +128,11 @@ faults:
       0.4: {delay: 500}        # arrival rate at low traffic (about 2.4 jobs/s), so the queue always grows.
       0.7: {delay: 650}
       1.0: {delay: 800}
+    symptom:
+      signals:
+    # queue growth at the weakest setting and low traffic is about 70 jobs in the fault window
+      - {id: queue, kind: metric, service: worker-service, metric: queue_length, stat: max, compare: absolute, direction: up, threshold: 20, basis: derived, todo: true}
+      - {id: job_p95, kind: metric, service: worker-service, metric: p95_latency_ms, stat: max, compare: ratio, direction: up, threshold: 10, basis: derived, todo: true}
     inject:
       - {type: env, service: "{service}", vars: {WORK_DELAY_MS: "{delay}"}}
     stop:
@@ -99,6 +148,11 @@ faults:
       0.4: {latency: 850}
       0.7: {latency: 1000}
       1.0: {latency: 1200}
+    symptom:
+      signals:
+      - {id: api_p95, kind: metric, service: api-service, metric: p95_latency_ms, stat: max, compare: absolute, direction: up, threshold: 1000, basis: alert}
+      - {id: api_span_p95, kind: span, service: api-service, measure: p95_duration_ms, compare: absolute, direction: up, threshold: 1000, basis: alert}
+      - {id: api_p95_ratio, kind: metric, service: api-service, metric: p95_latency_ms, stat: max, compare: ratio, direction: up, threshold: 5, basis: guess, todo: true}
     inject:
       - {type: toxic, proxy: order, body: {name: lat, type: latency, attributes: {latency: "{latency}", jitter: 200}}}
     stop:
@@ -114,6 +168,11 @@ faults:
       0.4: {share: 0.4}
       0.7: {share: 0.7}
       1.0: {share: 1.0}
+    symptom:
+      signals:
+    # strength = share of new redis connections that are reset; the thresholds are guesses.
+      - {id: redis_errors, kind: metric, service: redis, metric: error_rate, stat: max, compare: absolute, direction: up, threshold: {0.4: 0.1, 0.7: 0.2, 1.0: 0.4}, basis: guess, todo: true}
+      - {id: cache_log, kind: log, service: api-service, severity: ERROR, patterns: ["cache unavailable"], threshold: 10, basis: guess, todo: true}
     inject:
       - {type: toxic, proxy: redis, body: {name: dep, type: reset_peer, toxicity: "{share}", attributes: {timeout: 0}}}
       - {type: proxy, proxy: redis, enabled: false}   # drop the open connections so the toxic applies to new ones
@@ -128,6 +187,11 @@ faults:
     services:                  # no strength: a wrong setting is either wrong or not
       order-service: {key: DATABASE_HOST, value: "db-primary-2"}
       api-service: {key: ORDER_URL, value: "http://order-primary-2:8001", accepted_components: [api-service]}
+    symptom:
+      signals:
+      - {id: api_errors, kind: metric, service: api-service, metric: error_rate, stat: max, compare: absolute, direction: up, threshold: 0.2, basis: alert}
+      - {id: api_span_errors, kind: span, service: api-service, measure: error_share, compare: absolute, direction: up, threshold: 0.2, basis: alert}
+      - {id: target_log, kind: log, service: "{service}", severity: ERROR, patterns: ["database error", "unreachable", "could not connect"], threshold: 10, basis: guess, todo: true}
     inject:
       - {type: env, service: "{service}", vars: {"{key}": "{value}"}}
       - {type: ledger, service: "{service}", kind: config, detail: "environment updated: {key}"}
@@ -144,6 +208,12 @@ faults:
       0.4: {bug: 0.4}
       0.7: {bug: 0.7}
       1.0: {bug: 1.0}
+    symptom:
+      signals:
+    # order-service errors are about 0.3 x the bug share (only order lists fail); the thresholds are half of that.
+      - {id: order_errors, kind: metric, service: order-service, metric: error_rate, stat: max, compare: absolute, direction: up, threshold: {0.4: 0.06, 0.7: 0.1, 1.0: 0.15}, basis: derived, todo: true}
+      - {id: api_errors, kind: metric, service: api-service, metric: error_rate, stat: max, compare: absolute, direction: up, threshold: 0.05, basis: alert}
+      - {id: bug_log, kind: log, service: order-service, severity: ERROR, patterns: ["KeyError"], threshold: 10, basis: guess, todo: true}
     inject:
       - {type: env, service: "{service}", vars: {APP_VERSION: "1.5.0", BUG_RATE: "{bug}"}}
       - {type: ledger, service: "{service}", kind: image, detail: "image updated: {service} 1.4.0 -> 1.5.0"}
@@ -160,6 +230,11 @@ faults:
       0.4: {ttl: 15}
       0.7: {ttl: 5}
       1.0: {ttl: 1}
+    symptom:
+      signals:
+    # the healthy hit rate is not known; min_baseline stops a ratio on a near-zero baseline.
+      - {id: hit_rate, kind: metric, service: api-service, metric: cache_hit_rate, stat: min, compare: ratio, direction: down, threshold: 0.5, basis: guess, min_baseline: 0.1, todo: true}
+      - {id: api_p95, kind: metric, service: api-service, metric: p95_latency_ms, stat: max, compare: absolute, direction: up, threshold: 1000, basis: alert}
     inject:
       - {type: redis, cmd: ["EVAL", "for _,k in ipairs(redis.call('keys','product:*')) do redis.call('del',k) end return 1", "0"]}
       - {type: env, service: "{service}", vars: {CACHE_TTL_S: "{ttl}"}}
@@ -177,6 +252,11 @@ faults:
       0.4: {spin: 0.5}
       0.7: {spin: 0.7}
       1.0: {spin: 0.9}
+    symptom:
+      signals:
+    # strength = busy seconds per second; the thresholds are 80% of that.
+      - {id: cpu, kind: metric, service: "{service}", metric: cpu_usage, stat: max, compare: absolute, direction: up, threshold: {0.4: 0.4, 0.7: 0.56, 1.0: 0.72}, basis: derived, todo: true}
+      - {id: api_p95, kind: metric, service: api-service, metric: p95_latency_ms, stat: max, compare: absolute, direction: up, threshold: 1000, basis: alert}
     inject:
       - {type: ctl, service: "{service}", body: {spin: true, spin_s: "{spin}"}}
     stop:
