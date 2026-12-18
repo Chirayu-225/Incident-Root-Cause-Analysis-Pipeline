@@ -11,6 +11,14 @@
 #   stop/start - docker compose stop/start a service
 #   redis      - run a redis-cli command
 #   ledger     - write a neutral entry to the deploy ledger (never name the fault)
+#
+# Variations (see eval/scenarios.yaml). A scenario picks a service and a strength:
+#   services:   target service -> extra parameters and labels for that target
+#               (alert and accepted_components override the fault's own). The first one is the default.
+#   strengths:  strength -> parameters. 1.0 is the full failure level, lower values are milder.
+#               The default is 1.0.
+# Steps may use {name} placeholders. They are filled from `service` and from the parameters above.
+# A step value that is only a placeholder keeps its type (a number stays a number).
 
 # Words that must never appear in data the agent can read.
 leak_terms: [inject, fault, chaos, toxiproxy, toxic, experiment, scenario, ground truth, drop index]
@@ -20,45 +28,79 @@ faults:
     alert: "p95 latency of api-service above 1 s"
     accepted_categories: [slow_db_query]
     accepted_components: [postgres]
+    services:
+      postgres: {}
+    # Strength = share of customers whose orders are no longer indexed (kept = customers that still are).
+    strengths:
+      0.4: {kept: 30000}
+      0.7: {kept: 15000}
+      1.0: {kept: 0}
     inject:
       - {type: sql, sql: "DROP INDEX IF EXISTS orders_customer_idx"}
+      - {type: sql, sql: "CREATE INDEX orders_customer_idx ON orders (customer_id) WHERE customer_id < {kept}"}
     stop:
+      - {type: sql, sql: "DROP INDEX IF EXISTS orders_customer_idx"}
       - {type: sql, sql: "CREATE INDEX IF NOT EXISTS orders_customer_idx ON orders (customer_id)"}
 
   db_pool_exhausted:
     alert: "error rate of api-service above 5%"
     accepted_categories: [db_pool_exhausted]
     accepted_components: [order-service]
+    services:
+      order-service: {}
+    strengths:                 # strength = how small the pool is (healthy size is 10)
+      0.4: {pool: 5}
+      0.7: {pool: 3}
+      1.0: {pool: 2}
     inject:
-      - {type: env, service: order-service, vars: {DB_POOL_SIZE: "2"}}
-      - {type: ledger, service: order-service, kind: config, detail: "environment updated: DB_POOL_SIZE"}
+      - {type: env, service: "{service}", vars: {DB_POOL_SIZE: "{pool}"}}
+      - {type: ledger, service: "{service}", kind: config, detail: "environment updated: DB_POOL_SIZE"}
     stop:
-      - {type: env_clear, service: order-service}
+      - {type: env_clear, service: "{service}"}
 
   memory_leak:
     alert: "order-service restarted"
     accepted_categories: [memory_leak]
     accepted_components: [order-service]
+    services:
+      order-service: {}
+      api-service: {alert: "api-service restarted", accepted_components: [api-service]}
+    strengths:                 # strength = leak size in MB per second
+      0.4: {mb: 1.5}
+      0.7: {mb: 2.5}
+      1.0: {mb: 4.0}
     inject:
-      - {type: ctl, service: order-service, body: {retain: true}}
+      - {type: ctl, service: "{service}", body: {retain: true, retain_mb: "{mb}"}}
     stop:
-      - {type: ctl, service: order-service, body: {retain: false}}
+      - {type: ctl, service: "{service}", body: {retain: false}}
 
   queue_backlog:
     alert: "customers report orders stay in status 'new'"
     accepted_categories: [queue_backlog]
     accepted_components: [worker-service]
+    services:
+      worker-service: {}
+    strengths:                 # strength = delay per job in ms (healthy is 20). All stay below the
+      0.4: {delay: 500}        # arrival rate at low traffic (about 2.4 jobs/s), so the queue always grows.
+      0.7: {delay: 650}
+      1.0: {delay: 800}
     inject:
-      - {type: env, service: worker-service, vars: {WORK_DELAY_MS: "800"}}
+      - {type: env, service: "{service}", vars: {WORK_DELAY_MS: "{delay}"}}
     stop:
-      - {type: env_clear, service: worker-service}
+      - {type: env_clear, service: "{service}"}
 
   network_latency:
     alert: "p95 latency of api-service above 1 s"
     accepted_categories: [network_latency]
     accepted_components: [order-service, api-service -> order-service]
+    services:
+      order-service: {}        # the link between api-service and order-service
+    strengths:                 # strength = added delay in ms (jitter is fixed at 200 ms)
+      0.4: {latency: 850}
+      0.7: {latency: 1000}
+      1.0: {latency: 1200}
     inject:
-      - {type: toxic, proxy: order, body: {name: lat, type: latency, attributes: {latency: 900, jitter: 200}}}
+      - {type: toxic, proxy: order, body: {name: lat, type: latency, attributes: {latency: "{latency}", jitter: 200}}}
     stop:
       - {type: toxic_clear, proxy: order}
 
@@ -66,49 +108,79 @@ faults:
     alert: "error rate of api-service above 5%"
     accepted_categories: [dependency_failure]
     accepted_components: [redis]
+    services:
+      redis: {}
+    strengths:                 # strength = share of new redis connections that are reset
+      0.4: {share: 0.4}
+      0.7: {share: 0.7}
+      1.0: {share: 1.0}
     inject:
-      - {type: proxy, proxy: redis, enabled: false}
-    stop:
+      - {type: toxic, proxy: redis, body: {name: dep, type: reset_peer, toxicity: "{share}", attributes: {timeout: 0}}}
+      - {type: proxy, proxy: redis, enabled: false}   # drop the open connections so the toxic applies to new ones
       - {type: proxy, proxy: redis, enabled: true}
+    stop:
+      - {type: toxic_clear, proxy: redis}
 
   bad_config_deploy:
     alert: "error rate of api-service above 20%"
     accepted_categories: [bad_config_deploy]
     accepted_components: [order-service]
+    services:                  # no strength: a wrong setting is either wrong or not
+      order-service: {key: DATABASE_HOST, value: "db-primary-2"}
+      api-service: {key: ORDER_URL, value: "http://order-primary-2:8001", accepted_components: [api-service]}
     inject:
-      - {type: env, service: order-service, vars: {DATABASE_HOST: "db-primary-2"}}
-      - {type: ledger, service: order-service, kind: config, detail: "environment updated: DATABASE_HOST"}
+      - {type: env, service: "{service}", vars: {"{key}": "{value}"}}
+      - {type: ledger, service: "{service}", kind: config, detail: "environment updated: {key}"}
     stop:
-      - {type: env_clear, service: order-service}
+      - {type: env_clear, service: "{service}"}
 
   bad_code_deploy:
     alert: "error rate of api-service above 5%"
     accepted_categories: [bad_code_deploy]
     accepted_components: [order-service]
+    services:
+      order-service: {}
+    strengths:                 # strength = share of order lists that fail in the new version
+      0.4: {bug: 0.4}
+      0.7: {bug: 0.7}
+      1.0: {bug: 1.0}
     inject:
-      - {type: env, service: order-service, vars: {APP_VERSION: "1.5.0"}}
-      - {type: ledger, service: order-service, kind: image, detail: "image updated: order-service 1.4.0 -> 1.5.0"}
+      - {type: env, service: "{service}", vars: {APP_VERSION: "1.5.0", BUG_RATE: "{bug}"}}
+      - {type: ledger, service: "{service}", kind: image, detail: "image updated: {service} 1.4.0 -> 1.5.0"}
     stop:
-      - {type: env_clear, service: order-service}
+      - {type: env_clear, service: "{service}"}
 
   cache_stampede:
     alert: "p95 latency of api-service above 1 s"
     accepted_categories: [cache_stampede]
     accepted_components: [redis, api-service]
+    services:
+      api-service: {}
+    strengths:                 # strength = how short the cache lifetime is, in seconds (healthy is 300)
+      0.4: {ttl: 15}
+      0.7: {ttl: 5}
+      1.0: {ttl: 1}
     inject:
       - {type: redis, cmd: ["EVAL", "for _,k in ipairs(redis.call('keys','product:*')) do redis.call('del',k) end return 1", "0"]}
-      - {type: env, service: api-service, vars: {CACHE_TTL_S: "1"}}
+      - {type: env, service: "{service}", vars: {CACHE_TTL_S: "{ttl}"}}
     stop:
-      - {type: env_clear, service: api-service}
+      - {type: env_clear, service: "{service}"}
 
   cpu_saturation:
     alert: "p95 latency of api-service above 1 s"
     accepted_categories: [cpu_saturation]
     accepted_components: [api-service]
+    services:
+      api-service: {}
+      order-service: {accepted_components: [order-service]}
+    strengths:                 # strength = busy seconds per second
+      0.4: {spin: 0.5}
+      0.7: {spin: 0.7}
+      1.0: {spin: 0.9}
     inject:
-      - {type: ctl, service: api-service, body: {spin: true}}
+      - {type: ctl, service: "{service}", body: {spin: true, spin_s: "{spin}"}}
     stop:
-      - {type: ctl, service: api-service, body: {spin: false}}
+      - {type: ctl, service: "{service}", body: {spin: false}}
 
 # Noise used in every scenario (see faults/noise.py). Never the cause.
 noise:

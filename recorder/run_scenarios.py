@@ -15,18 +15,18 @@ from pathlib import Path
 
 import yaml
 
-from faults.injector import RUNTIME, catalog, compose, inject, noise, stop
+from faults.injector import RUNTIME, compose, inject, noise, plan, stop
 from rca.config import ROOT, settings
 from recorder.exporter import export
 
 
 def expand(priority_only: bool = False) -> list[dict]:
     cfg = yaml.safe_load((ROOT / "eval" / "scenarios.yaml").read_text(encoding="utf-8"))
-    faults = cfg["priority"] if priority_only else cfg["faults"]
     out = []
-    for f in faults:
-        for vid, var in cfg["variations"].items():
-            out.append({"id": f"{f}_{vid}", "fault": f, "variation": vid, **cfg["defaults"], **var})
+    for sc in cfg["scenarios"]:
+        if priority_only and sc["fault"] not in cfg["priority"]:
+            continue
+        out.append({**cfg["defaults"], **sc, "rate": cfg["traffic"][sc["traffic"]]})
     return out
 
 
@@ -40,7 +40,7 @@ def reset() -> None:
 
 
 def record(sc: dict, out_dir: Path) -> Path:
-    fault = catalog()["faults"][sc["fault"]]
+    labels = plan(sc["fault"], sc["service"], sc["strength"])["params"]  # also checks the service and strength
     print(f"== {sc['id']}")
     reset()
     compose("--profile", "load", "run", "-d", "--rm", "-e", f"RATE={sc['rate']}", "-e", "DURATION=60m", "k6")
@@ -51,18 +51,20 @@ def record(sc: dict, out_dir: Path) -> Path:
     time.sleep(sc["warmup_s"] - sc["warmup_s"] // 2)
 
     print("  start condition")
-    inject(sc["fault"])
+    inject(sc["fault"], sc["service"], sc["strength"])
     time.sleep(sc["fault_s"])
     alert_ts = int(time.time())
     time.sleep(sc["flush_s"])  # let the last scrape and log batch land
 
     path = out_dir / f"{sc['id']}.db"
-    export(path, scenario_id=sc["id"], split=sc["split"], alert_ts=alert_ts, alert_text=fault["alert"],
+    export(path, scenario_id=sc["id"], split=sc["split"], alert_ts=alert_ts, alert_text=labels["alert"],
            window_start=window_start,
-           truth={"fault_type": sc["fault"], "component": fault["accepted_components"][0],
-                  "variation": sc["variation"], "accepted_categories": fault["accepted_categories"],
-                  "accepted_components": fault["accepted_components"]})
-    stop(sc["fault"])
+           truth={"fault_type": sc["fault"], "component": labels["accepted_components"][0],
+                  "variation": f"{sc['variation']} service={sc['service']} strength={sc['strength']} "
+                               f"traffic={sc['traffic']}",
+                  "accepted_categories": labels["accepted_categories"],
+                  "accepted_components": labels["accepted_components"]})
+    stop(sc["fault"], sc["service"], sc["strength"])
     compose("--profile", "load", "stop", "k6", check=False)
     print(f"  wrote {path}")
     return path

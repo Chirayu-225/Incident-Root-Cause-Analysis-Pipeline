@@ -17,6 +17,7 @@ Phase 2: test the AI (no Docker, runs on saved files)
 ```
 
 - 10 fault types x 5 variations = 50 scenarios. 20 for tuning, 30 held out.
+  Variations differ in target service, fault strength and traffic level (see `docs/labeling-rules.md`).
 - Three methods are compared: fixed rules, an LLM without tools, and the agent with tools.
 - Evidence in each report is checked by code, not by reading it.
 - Prompt injection through log lines is tested, with and without a defense.

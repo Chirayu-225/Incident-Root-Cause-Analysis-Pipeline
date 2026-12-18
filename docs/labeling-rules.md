@@ -20,7 +20,23 @@ Write these down before any recording. Change them only with a decision record.
 ## Noise rules
 
 - Noise must never cause the same symptoms as the fault in the same scenario.
-- Noise deploys go to api-service only. Faults with deploys go to order-service.
+- Noise deploys go to api-service only. Faults with deploys go to order-service. The one exception is
+  `bad_config_deploy` on api-service (a wrong `ORDER_URL`): that scenario never uses noise 0, so the only
+  deploy on api-service is the real one.
+
+## Variations
+
+Each fault has 5 variations (v1-v2 tune, v3-v5 holdout). A variation sets three axes, listed in
+`eval/scenarios.yaml` as `variation_axes` (what differs from v1):
+
+- **service:** the service the fault hits, where the demo system allows more than one.
+- **strength:** 0.4, 0.7 or 1.0 of the full failure level. `faults/catalog.yaml` says what it means for each fault.
+- **traffic:** low, normal or high load (12, 20 or 35 requests per second).
+
+Every variation differs from v1 in at least two axes. `bad_config_deploy` has no strength, so two of its
+variations differ in one axis. No tune scenario has the same (fault, service, strength, traffic) as a holdout
+one. The truth labels (accepted categories and components) follow the target service. Both are checked by
+`tests/test_scenarios.py`.
 
 ## Time rules
 

@@ -13,8 +13,8 @@ x-app-env: &app-env
   OTEL_TRACES_SAMPLER: parentbased_always_on   # keep 100% of traces (set explicitly)
   OTEL_PYTHON_LOGGING_AUTO_INSTRUMENTATION_ENABLED: "true"
   OTEL_PYTHON_FASTAPI_EXCLUDED_URLS: "internal/ctl,healthz"
-  DATABASE_HOST: toxiproxy
-  DATABASE_PORT: "15432"
+  DATABASE_PORT: "15432"      # DATABASE_HOST, DB_POOL_SIZE and ORDER_URL are not set here: their code defaults
+                              # are the same, and "environment" would override runtime/*.env (the injector).
   REDIS_HOST: toxiproxy
   REDIS_PORT: "16379"
 
@@ -50,7 +50,7 @@ services:
   order-service:
     profiles: [app]
     build: {context: ./demo-system, args: {SERVICE: order_service}}
-    environment: {<<: *app-env, OTEL_SERVICE_NAME: order-service, DB_POOL_SIZE: "10"}
+    environment: {<<: *app-env, OTEL_SERVICE_NAME: order-service}
     env_file: [{path: ./runtime/order-service.env, required: false}]
     ports: ["8001:8001"]
     depends_on: {postgres: {condition: service_healthy}, redis: {condition: service_healthy}, toxiproxy: {condition: service_started}}
@@ -60,7 +60,7 @@ services:
   api-service:
     profiles: [app]
     build: {context: ./demo-system, args: {SERVICE: api_service}}
-    environment: {<<: *app-env, OTEL_SERVICE_NAME: api-service, ORDER_URL: "http://toxiproxy:18001"}
+    environment: {<<: *app-env, OTEL_SERVICE_NAME: api-service}
     env_file: [{path: ./runtime/api-service.env, required: false}]
     ports: ["8000:8000"]
     depends_on: {order-service: {condition: service_healthy}}

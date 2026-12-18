@@ -19,6 +19,7 @@ DB_HOST = os.environ.get("DATABASE_HOST", "toxiproxy")
 DSN = (f"host={DB_HOST} port={os.environ.get('DATABASE_PORT', '15432')} dbname=rca user=rca password=rca "
        f"connect_timeout=3")
 POOL_SIZE = int(os.environ.get("DB_POOL_SIZE", "10"))
+BUG_RATE = float(os.environ.get("BUG_RATE", "0.5"))  # share of order lists that fail in version 1.5.0
 pool = ConnectionPool(DSN, min_size=1, max_size=POOL_SIZE, timeout=5, open=False)
 queue = redis.Redis(host=os.environ.get("REDIS_HOST", "toxiproxy"), port=int(os.environ.get("REDIS_PORT", "16379")),
                     socket_timeout=2)
@@ -84,7 +85,7 @@ def product(pid: int):
 def orders(customer_id: int):
     rows = query("SELECT id, product_id, status FROM orders WHERE customer_id = %s "
                  "ORDER BY created_at DESC LIMIT 20", (customer_id,))
-    if VERSION == "1.5.0" and random.random() < 0.5:  # the bug shipped in 1.5.0
+    if VERSION == "1.5.0" and random.random() < BUG_RATE:  # the bug shipped in 1.5.0
         log.error("KeyError: 'currency' while building order list")
         raise HTTPException(500, "internal error")
     return [{"id": r[0], "product_id": r[1], "status": r[2]} for r in rows]
