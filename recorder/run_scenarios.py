@@ -51,13 +51,15 @@ def record(sc: dict, out_dir: Path) -> Path:
     time.sleep(sc["warmup_s"] - sc["warmup_s"] // 2)
 
     print("  start condition")
+    fault_start_ts = int(time.time())
     inject(sc["fault"], sc["service"], sc["strength"])
     time.sleep(sc["fault_s"])
     alert_ts = int(time.time())
     time.sleep(sc["flush_s"])  # let the last scrape and log batch land
 
     path = out_dir / f"{sc['id']}.db"
-    export(path, scenario_id=sc["id"], split=sc["split"], alert_ts=alert_ts, alert_text=labels["alert"],
+    export(path, scenario_id=sc["id"], split=sc["split"], alert_ts=alert_ts, fault_start_ts=fault_start_ts,
+           fault_s=sc["fault_s"], alert_text=labels["alert"],
            window_start=window_start,
            truth={"fault_type": sc["fault"], "component": labels["accepted_components"][0],
                   "variation": f"{sc['variation']} service={sc['service']} strength={sc['strength']} "

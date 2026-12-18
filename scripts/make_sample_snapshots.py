@@ -139,7 +139,8 @@ def make(out: Path, name: str, kind: str, injected: bool, alert: str, truth, see
     fault_type, component, cats, comps = truth
     with SnapshotWriter(path) as w:
         w.set_meta(scenario_id=name, alert_ts=ALERT_AT, alert_text=alert, window_start=T0,
-                   data_cutoff_ts=ALERT_AT, split="tune", synthetic=True)
+                   data_cutoff_ts=ALERT_AT, split="tune", synthetic=True,
+                   fault_start_ts=FAULT_AT, fault_s=ALERT_AT - FAULT_AT)
         w.add_metrics(metrics)
         w.add_logs(logs)
         w.add_spans(spans)

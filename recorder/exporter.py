@@ -15,12 +15,13 @@ MAX_TRACES = 400
 
 
 def export(path: Path, *, scenario_id: str, split: str, alert_ts: int, alert_text: str, window_start: int,
-           truth: dict) -> Path:
+           truth: dict, fault_start_ts: int | None = None, fault_s: int | None = None) -> Path:
     live = LiveBackend(alert_ts, window_start, alert_text, max_rows=100_000)
     s, e = live.align(window_start, alert_ts)
     with SnapshotWriter(path) as w:
         w.set_meta(scenario_id=scenario_id, alert_ts=alert_ts, alert_text=alert_text, window_start=window_start,
-                   data_cutoff_ts=alert_ts, split=split, synthetic=False)
+                   data_cutoff_ts=alert_ts, split=split, synthetic=False,
+                   fault_start_ts=fault_start_ts, fault_s=fault_s)  # used only by rca.validity
 
         for svc in live.services:
             for m in live.metric_names:
