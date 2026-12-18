@@ -55,7 +55,10 @@ class LiveBackend(TelemetryBackend):
 
     def _get(self, url: str, params: dict) -> dict:
         r = self.http.get(url, params=params)
-        r.raise_for_status()
+        try:
+            r.raise_for_status()
+        except httpx.HTTPStatusError as e:  # keep the type; add the start of the body to the message
+            raise httpx.HTTPStatusError(f"{e} - body: {r.text[:500]}", request=e.request, response=r) from e
         return r.json()
 
     # Prometheus: only recording rules named rca:<metric> (see telemetry/rules.yml)

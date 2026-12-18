@@ -34,7 +34,10 @@ jobs:
           for id in $IDS; do
             if ! [[ "$id" =~ ^[a-z_0-9]+$ ]]; then echo "bad id: $id" >> failures.txt; continue; fi
             echo "::group::$id"
-            if make record-one ID="$id" && make check-snapshot ID="$id"; then echo "ok $id"; else echo "FAILED $id" >> failures.txt; fi
+            if make record-one ID="$id" && make check-snapshot ID="$id"; then echo "ok $id"; else
+              echo "FAILED $id" >> failures.txt
+              docker compose --profile app --profile telemetry logs --tail 150 tempo || true
+            fi
             echo "::endgroup::"
           done
           { echo '### Validity'; echo '```'; python -m rca.validity snapshots/recorded || true; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
