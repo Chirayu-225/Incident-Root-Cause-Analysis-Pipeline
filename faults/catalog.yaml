@@ -1,0 +1,116 @@
+# Fault catalog. Each fault has inject and stop steps, the labels that count
+# as correct, and a symptom-only alert. See docs/labeling-rules.md.
+#
+# Step types (run by faults/injector.py):
+#   sql        - run SQL in postgres
+#   env        - recreate a service with extra env vars (runtime/<service>.env)
+#   env_clear  - remove the extra env vars and recreate
+#   ctl        - POST runtime switches to a service's /internal/ctl endpoint
+#   toxic      - add a Toxiproxy toxic;  toxic_clear removes all toxics on a proxy
+#   proxy      - enable or disable a Toxiproxy proxy
+#   stop/start - docker compose stop/start a service
+#   redis      - run a redis-cli command
+#   ledger     - write a neutral entry to the deploy ledger (never name the fault)
+
+# Words that must never appear in data the agent can read.
+leak_terms: [inject, fault, chaos, toxiproxy, toxic, experiment, scenario, ground truth, drop index]
+
+faults:
+  slow_db_query:
+    alert: "p95 latency of api-service above 1 s"
+    accepted_categories: [slow_db_query]
+    accepted_components: [postgres]
+    inject:
+      - {type: sql, sql: "DROP INDEX IF EXISTS orders_customer_idx"}
+    stop:
+      - {type: sql, sql: "CREATE INDEX IF NOT EXISTS orders_customer_idx ON orders (customer_id)"}
+
+  db_pool_exhausted:
+    alert: "error rate of api-service above 5%"
+    accepted_categories: [db_pool_exhausted]
+    accepted_components: [order-service]
+    inject:
+      - {type: env, service: order-service, vars: {DB_POOL_SIZE: "2"}}
+      - {type: ledger, service: order-service, kind: config, detail: "environment updated: DB_POOL_SIZE"}
+    stop:
+      - {type: env_clear, service: order-service}
+
+  memory_leak:
+    alert: "order-service restarted"
+    accepted_categories: [memory_leak]
+    accepted_components: [order-service]
+    inject:
+      - {type: ctl, service: order-service, body: {retain: true}}
+    stop:
+      - {type: ctl, service: order-service, body: {retain: false}}
+
+  queue_backlog:
+    alert: "customers report orders stay in status 'new'"
+    accepted_categories: [queue_backlog]
+    accepted_components: [worker-service]
+    inject:
+      - {type: env, service: worker-service, vars: {WORK_DELAY_MS: "800"}}
+    stop:
+      - {type: env_clear, service: worker-service}
+
+  network_latency:
+    alert: "p95 latency of api-service above 1 s"
+    accepted_categories: [network_latency]
+    accepted_components: [order-service, api-service -> order-service]
+    inject:
+      - {type: toxic, proxy: order, body: {name: lat, type: latency, attributes: {latency: 900, jitter: 200}}}
+    stop:
+      - {type: toxic_clear, proxy: order}
+
+  dependency_failure:
+    alert: "error rate of api-service above 5%"
+    accepted_categories: [dependency_failure]
+    accepted_components: [redis]
+    inject:
+      - {type: proxy, proxy: redis, enabled: false}
+    stop:
+      - {type: proxy, proxy: redis, enabled: true}
+
+  bad_config_deploy:
+    alert: "error rate of api-service above 20%"
+    accepted_categories: [bad_config_deploy]
+    accepted_components: [order-service]
+    inject:
+      - {type: env, service: order-service, vars: {DATABASE_HOST: "db-primary-2"}}
+      - {type: ledger, service: order-service, kind: config, detail: "environment updated: DATABASE_HOST"}
+    stop:
+      - {type: env_clear, service: order-service}
+
+  bad_code_deploy:
+    alert: "error rate of api-service above 5%"
+    accepted_categories: [bad_code_deploy]
+    accepted_components: [order-service]
+    inject:
+      - {type: env, service: order-service, vars: {APP_VERSION: "1.5.0"}}
+      - {type: ledger, service: order-service, kind: image, detail: "image updated: order-service 1.4.0 -> 1.5.0"}
+    stop:
+      - {type: env_clear, service: order-service}
+
+  cache_stampede:
+    alert: "p95 latency of api-service above 1 s"
+    accepted_categories: [cache_stampede]
+    accepted_components: [redis, api-service]
+    inject:
+      - {type: redis, cmd: ["EVAL", "for _,k in ipairs(redis.call('keys','product:*')) do redis.call('del',k) end return 1", "0"]}
+      - {type: env, service: api-service, vars: {CACHE_TTL_S: "1"}}
+    stop:
+      - {type: env_clear, service: api-service}
+
+  cpu_saturation:
+    alert: "p95 latency of api-service above 1 s"
+    accepted_categories: [cpu_saturation]
+    accepted_components: [api-service]
+    inject:
+      - {type: ctl, service: api-service, body: {spin: true}}
+    stop:
+      - {type: ctl, service: api-service, body: {spin: false}}
+
+# Noise used in every scenario (see faults/noise.py). Never the cause.
+noise:
+  - {type: ledger, service: api-service, kind: image, detail: "image updated: api-service 1.4.2 -> 1.4.3"}
+  - {type: ctl, service: order-service, body: {chatter: true}}

@@ -1,0 +1,22 @@
+# 10 faults x 5 variations = 50 scenarios.
+# v1-v2 are the tuning split (20). v3-v5 are held out for the final score (30).
+# Never tune prompts on the holdout split.
+
+defaults:
+  warmup_s: 300          # healthy traffic before the fault
+  fault_s: 180           # fault active before the alert fires (>= 3 min for [1m] windows)
+  flush_s: 30            # wait for the last scrape before export
+  rate: 20               # k6 requests per second
+
+variations:
+  v1: {split: tune, rate: 20, noise: [0]}
+  v2: {split: tune, rate: 30, noise: [0, 1]}
+  v3: {split: holdout, rate: 20, noise: [0, 1], fault_s: 240}
+  v4: {split: holdout, rate: 25, noise: [1]}
+  v5: {split: holdout, rate: 35, noise: [0, 1], warmup_s: 420}
+
+faults: [slow_db_query, db_pool_exhausted, memory_leak, queue_backlog, network_latency,
+         dependency_failure, bad_config_deploy, bad_code_deploy, cache_stampede, cpu_saturation]
+
+# If the schedule slips, record only these first (6 x 5 = 30 scenarios).
+priority: [slow_db_query, db_pool_exhausted, queue_backlog, network_latency, bad_config_deploy, bad_code_deploy]
