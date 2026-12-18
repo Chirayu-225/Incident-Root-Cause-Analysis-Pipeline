@@ -15,3 +15,13 @@ jobs:
       - run: python -m scripts.make_sample_snapshots
       - run: python -m rca.leakcheck snapshots/samples
       - run: python -m rca.eval.runner --method rules
+
+  secrets:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0}   # scan the whole history, not only the last commit
+      - uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}   # the token GitHub gives every run; not a stored secret
+          # A personal repo needs no license. A repo owned by an organization also needs GITLEAKS_LICENSE.

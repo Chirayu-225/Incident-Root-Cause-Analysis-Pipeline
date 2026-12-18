@@ -17,3 +17,8 @@ def test_leak_is_detected(samples, tmp_path):
     conn.commit()
     conn.close()
     assert scan(leaky, leak_terms())
+
+
+def test_leakcheck_accepts_one_file(samples):
+    from rca.leakcheck import main
+    assert main([str(samples["sample_01"])]) == 0

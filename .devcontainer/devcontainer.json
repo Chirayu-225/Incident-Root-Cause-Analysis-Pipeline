@@ -1,0 +1,26 @@
+{
+  "name": "SDE1 recording",
+  "image": "mcr.microsoft.com/devcontainers/python:3.11",
+  "features": {
+    "ghcr.io/devcontainers/features/docker-in-docker:2": {}
+  },
+  "hostRequirements": {
+    "cpus": 4
+  },
+  "postCreateCommand": "python -m venv .venv && .venv/bin/pip install --upgrade pip && .venv/bin/pip install -e '.[dev]'",
+  "forwardPorts": [8000, 9090, 3100, 3200],
+  "portsAttributes": {
+    "8000": {"label": "API (api-service)", "onAutoForward": "silent"},
+    "9090": {"label": "Prometheus", "onAutoForward": "silent"},
+    "3100": {"label": "Loki", "onAutoForward": "silent"},
+    "3200": {"label": "Tempo", "onAutoForward": "silent"}
+  },
+  "customizations": {
+    "vscode": {
+      "extensions": ["ms-python.python"],
+      "settings": {
+        "python.defaultInterpreterPath": "${containerWorkspaceFolder}/.venv/bin/python"
+      }
+    }
+  }
+}

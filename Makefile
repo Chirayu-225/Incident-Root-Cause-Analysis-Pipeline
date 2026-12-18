@@ -1,7 +1,10 @@
 # Shortcuts. On Windows without make, run the commands after each target directly.
 COMPOSE = docker compose --profile app --profile telemetry
 
-.PHONY: setup test samples leakcheck eval-rules eval-notools eval-agent up down load record-one
+.PHONY: setup test samples leakcheck eval-rules eval-notools eval-agent up down load record-one check-snapshot
+
+ID   ?= slow_db_query_v1
+SNAP ?= snapshots/recorded/$(ID).db
 
 setup:
 	python -m pip install -e ".[dev]"
@@ -36,5 +39,11 @@ down:
 load:
 	$(COMPOSE) --profile load run --rm k6
 
+# Record one scenario, e.g. make record-one ID=queue_backlog_v1 (about 15 minutes; it resets the stack first)
 record-one:
-	python -m recorder.run_scenarios --only slow_db_query_v1
+	python -m recorder.run_scenarios --only $(ID)
+
+# Leak check and parity test on one recorded file. Run it right after record-one, before anything resets the stack.
+check-snapshot:
+	python -m rca.leakcheck $(SNAP)
+	RCA_PARITY_SNAPSHOT=$(SNAP) pytest -q tests/test_parity.py

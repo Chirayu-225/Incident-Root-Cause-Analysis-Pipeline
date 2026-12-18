@@ -1,6 +1,6 @@
 """Fail if a snapshot leaks the answer (fault names or test words) into data the agent can read.
 
-Usage: python -m rca.leakcheck snapshots/samples
+Usage: python -m rca.leakcheck snapshots/samples      (a folder, or one .db file)
 """
 from __future__ import annotations
 
@@ -44,7 +44,7 @@ def scan(path: Path, terms: list[str]) -> list[str]:
 def main(argv: list[str]) -> int:
     folder = Path(argv[0]) if argv else ROOT / "snapshots"
     terms = leak_terms()
-    files = sorted(folder.rglob("*.db"))
+    files = [folder] if folder.is_file() else sorted(folder.rglob("*.db"))
     bad = 0
     for f in files:
         hits = scan(f, terms)
