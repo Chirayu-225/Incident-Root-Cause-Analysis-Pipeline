@@ -1,5 +1,5 @@
 [project]
-name = "sde1"
+name = "rca-pipeline"
 version = "0.1.0"
 description = "Test bench for AI agents that find the root cause of software outages"
 requires-python = ">=3.11"

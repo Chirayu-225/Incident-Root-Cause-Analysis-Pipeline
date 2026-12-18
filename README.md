@@ -1,4 +1,4 @@
-# SDE1
+# Incident Root-Cause Analysis Pipeline
 
 A test bench for AI agents that find the cause of software outages, with numbers that show whether they work.
 
