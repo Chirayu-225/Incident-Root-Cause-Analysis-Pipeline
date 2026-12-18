@@ -1,5 +1,14 @@
 server:
   http_listen_port: 3200
+  # 128 MiB: a live search for the parity test returned a reply of about 21 MB, above the 16 MiB default
+  grpc_server_max_recv_msg_size: 134217728
+  grpc_server_max_send_msg_size: 134217728
+
+querier:
+  frontend_worker:
+    grpc_client_config:
+      max_recv_msg_size: 134217728
+      max_send_msg_size: 134217728
 
 distributor:
   receivers:
