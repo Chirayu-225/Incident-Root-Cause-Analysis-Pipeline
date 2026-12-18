@@ -1,0 +1,42 @@
+# secrets (keep the example file)
+.env
+.env.*
+!.env.example
+
+# virtual environments
+sde/
+.venv/
+
+# Python
+__pycache__/
+*.pyc
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+
+# LLM disk cache, run output and logs
+.cache/
+results/
+runtime/
+logs/
+*.log
+
+# recorded snapshots are large: ignore them, keep the small samples
+snapshots/*
+!snapshots/samples/
+*.db
+!snapshots/samples/*.db
+
+# Claude Code and local settings
+.claude/
+settings.local.json
+*.local.json
+
+# OS and editor files
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/

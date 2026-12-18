@@ -1,0 +1,40 @@
+# Shortcuts. On Windows without make, run the commands after each target directly.
+COMPOSE = docker compose --profile app --profile telemetry
+
+.PHONY: setup test samples leakcheck eval-rules eval-notools eval-agent up down load record-one
+
+setup:
+	python -m pip install -e ".[dev]"
+	pre-commit install
+
+test:
+	ruff check .
+	pytest -q
+
+samples:
+	python -m scripts.make_sample_snapshots
+
+leakcheck:
+	python -m rca.leakcheck snapshots
+
+eval-rules:
+	python -m rca.eval.runner --method rules
+
+eval-notools:
+	python -m rca.eval.runner --method llm_notools
+
+eval-agent:
+	python -m rca.eval.runner --method agent
+
+# ----- needs Docker -----
+up:
+	$(COMPOSE) up -d --build --wait
+
+down:
+	$(COMPOSE) down -v
+
+load:
+	$(COMPOSE) --profile load run --rm k6
+
+record-one:
+	python -m recorder.run_scenarios --only slow_db_query_v1
