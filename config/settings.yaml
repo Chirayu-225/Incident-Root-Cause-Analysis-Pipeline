@@ -1,0 +1,56 @@
+# Central settings. Change values here, not in code.
+
+grid_step_s: 15          # scrape step; all timestamps align to this grid
+max_steps: 12            # tool calls per incident for the agent
+scenario_timeout_s: 300  # wall-clock limit per scenario; a scenario over it is marked "timeout"
+token_budget: 120000     # prompt + completion tokens per agent run; over it the run is marked "budget"
+max_rows: 50             # max log lines / list items returned by a tool
+db_pool_max: 10          # order-service DB pool size (used by the rules baseline)
+
+services: [api-service, order-service, worker-service, postgres, redis]
+
+metrics:                 # derived metrics only (Prometheus recording rules)
+  - p95_latency_ms
+  - error_rate
+  - request_rate
+  - cpu_usage
+  - memory_mb
+  - db_pool_in_use
+  - queue_length
+  - cache_hit_rate
+
+service_map:
+  - [api-service, order-service]
+  - [api-service, redis]
+  - [order-service, postgres]
+  - [order-service, redis]
+  - [worker-service, redis]
+  - [worker-service, postgres]
+
+llm:
+  # Both providers use the OpenAI-compatible chat API.
+  # Check the current model names and free-tier limits in each console.
+  primary:
+    provider: groq
+    base_url: https://api.groq.com/openai/v1
+    model: openai/gpt-oss-120b
+    json_mode: false       # JSON mode returns HTTP 400 when the model writes more than one object
+    reasoning_effort: medium
+    api_key_env: GROQ_API_KEY
+  fallback:
+    provider: gemini
+    base_url: https://generativelanguage.googleapis.com/v1beta/openai
+    model: gemini-2.5-flash
+    api_key_env: GEMINI_API_KEY
+  temperature: 0
+  max_tokens: 1500
+  cache_dir: .cache/llm  # every response is cached; repeat runs cost nothing
+  min_interval_s: 2.5    # pause between live calls (free-tier rate limits)
+  max_wait_s: 60         # longest wait for a provider; a longer retry-after switches to the fallback
+  timeout_s: 60
+
+live:
+  prometheus_url: http://localhost:9090
+  loki_url: http://localhost:3100
+  tempo_url: http://localhost:3200
+  deploy_ledger: runtime/deploys.jsonl
