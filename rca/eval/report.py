@@ -26,6 +26,9 @@ def _pct(x: float) -> str:
 
 
 def summarize(rows: list[dict]) -> str:
+    """Tables over the scored rows. Invalid scenarios are not scored, but they are listed with their reasons."""
+    invalid = [r for r in rows if r.get("status") == "invalid"]
+    rows = [r for r in rows if r.get("status") != "invalid"]
     by_method: dict[str, list[dict]] = defaultdict(list)
     for r in rows:
         by_method[r["method"]].append(r)
@@ -60,6 +63,15 @@ def summarize(rows: list[dict]) -> str:
     models = sorted({m for r in rows for m in r["usage"].get("models", [])})
     if models:
         out += ["", "Models: " + ", ".join(models)]
+
+    bad = {r["scenario"]: r for r in invalid}  # one entry per scenario, even if several methods listed it
+    scored = {r["scenario"] for r in rows}
+    out += ["", f"Scenarios: {len(scored)} scored, {len(bad)} invalid (not scored)"]
+    if bad:
+        out += ["", f"Invalid scenarios: {len(bad)}", "", "| Scenario | Fault | Reason |", "|---|---|---|"]
+        for sid, r in sorted(bad.items()):
+            reason = "; ".join(r.get("invalid_reasons") or ["invalid"]).replace("|", "/")
+            out.append(f"| {sid} | {r['fault_type']} | {reason} |")
     return "\n".join(out)
 
 

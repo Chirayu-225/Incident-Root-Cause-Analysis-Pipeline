@@ -1,0 +1,50 @@
+"""Invalid scenarios are not scored, but the report lists them with the reason and the count."""
+import json
+
+from rca.eval.report import summarize
+from rca.eval.runner import run
+
+
+def row(sid, status="ok", correct=True, reasons=None, method="rules"):
+    return {"scenario": sid, "fault_type": "queue_backlog", "variation": "v", "method": method, "run": 0,
+            "category_correct": correct, "component_correct": correct, "evidence_validity": 1.0, "steps": 1,
+            "latency_s": 0.1, "error": None, "status": status, "invalid_reasons": reasons,
+            "usage": {}, "report": None}
+
+
+def test_report_counts_and_lists_invalid_scenarios():
+    rows = [row("a"), row("b", correct=False),
+            row("c", "invalid", False, ["no alert in the snapshot"]),
+            row("d", "invalid", False, ["no signal moved clearly from the baseline", "queue: 3 vs 3"])]
+    text = summarize(rows)
+    assert "Invalid scenarios: 2" in text
+    assert "| c | queue_backlog | no alert in the snapshot |" in text
+    assert "no signal moved clearly from the baseline; queue: 3 vs 3" in text
+    assert "Scenarios: 2 scored, 2 invalid (not scored)" in text
+    assert "| rules | 2 | 50% " in text  # accuracy counts only the 2 scored scenarios
+
+
+def test_report_with_no_invalid_scenarios_says_zero():
+    text = summarize([row("a")])
+    assert "Scenarios: 1 scored, 0 invalid (not scored)" in text and "Invalid scenarios:" not in text
+
+
+def test_same_invalid_scenario_from_two_methods_is_counted_once():
+    rows = [row("c", "invalid", False, ["x"], method="rules"), row("c", "invalid", False, ["x"], method="agent")]
+    assert "Invalid scenarios: 1" in summarize(rows)
+
+
+def test_runner_skips_invalid_snapshots_and_keeps_them_in_the_file(make_snapshot, tmp_path):
+    folder = tmp_path / "snaps"
+    folder.mkdir()
+    for name, kw in {"good": {}, "no_alert": {"alert": False}, "no_symptom": {"symptom": False}}.items():
+        make_snapshot(name, **kw).replace(folder / f"{name}.db")
+    out = tmp_path / "out"
+    rows = run("rules", folder, "all", 1, out)
+    assert {r["scenario"]: r["status"] for r in rows} == {"good": "ok", "no_alert": "invalid", "no_symptom": "invalid"}
+    saved = [json.loads(line) for line in (out / "rules.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert len(saved) == 3
+    bad = next(r for r in saved if r["scenario"] == "no_alert")
+    assert bad["report"] is None and bad["steps"] == 0 and "no alert" in bad["invalid_reasons"][0]
+    text = summarize(rows)
+    assert "Invalid scenarios: 2" in text and "| rules | 1 |" in text

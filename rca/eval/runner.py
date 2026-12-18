@@ -20,6 +20,7 @@ from rca.eval.report import summarize
 from rca.eval.scoring import score
 from rca.llm.client import LLMClient, ScenarioTimeout
 from rca.snapshot.writer import read_truth
+from rca.validity import check_snapshot
 
 METHODS = {
     "rules": rules_baseline,
@@ -50,6 +51,18 @@ def run(method: str, snapshots: Path, split: str, runs: int, out_dir: Path, offl
             if split != "all" and backend.meta.get("split") != split:
                 continue
             truth = read_truth(f)
+            verdict = check_snapshot(f)  # decided from the recording alone, never from a method's answer
+            if not verdict.valid:  # not run and not scored, but kept in the report
+                row = {"scenario": backend.meta["scenario_id"], "fault_type": truth["fault_type"],
+                       "variation": truth["variation"], "method": method, "run": 0, "category_correct": False,
+                       "component_correct": False, "evidence_validity": 0.0, "steps": 0, "latency_s": 0.0,
+                       "error": None, "status": "invalid", "invalid_reasons": verdict.reasons, "models": [],
+                       "fallback_used": False, "usage": {}, "report": None}
+                rows.append(row)
+                fout.write(json.dumps(row) + "\n")
+                (trace_dir / f"{row['scenario']}_run0.json").write_text(json.dumps(row, indent=1), encoding="utf-8")
+                print(f"[INV] {row['scenario']}: not scored: {'; '.join(verdict.reasons)}")
+                continue
             for run_i in range(runs):
                 t0 = time.time()
                 if llm:
