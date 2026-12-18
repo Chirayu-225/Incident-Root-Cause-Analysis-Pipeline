@@ -1,0 +1,9 @@
+fastapi==0.115.6
+uvicorn==0.32.1
+httpx==0.28.1
+redis==5.2.1
+psycopg[binary]==3.2.3
+psycopg-pool==3.2.4
+psutil==6.1.0
+opentelemetry-distro==0.49b2
+opentelemetry-exporter-otlp==1.28.2

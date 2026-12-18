@@ -1,0 +1,46 @@
+# Derived metrics. The agent only sees rca:<metric>{service="..."}.
+# [1m] windows: 4 samples at a 15 s scrape, short spikes stay visible.
+# Week 2: open http://localhost:9090, check the raw metric names, and fix them here.
+groups:
+  - name: rca
+    interval: 15s
+    rules:
+      - record: rca:request_rate
+        expr: label_replace(sum by (service_name) (rate(rca_http_server_requests_total[1m])), "service", "$1", "service_name", "(.*)")
+      - record: rca:request_rate
+        expr: label_replace(sum by (service_name) (rate(rca_worker_jobs_total[1m])), "service", "$1", "service_name", "(.*)")
+      - record: rca:request_rate
+        expr: label_replace(sum(rate(rca_db_query_duration_ms_count[1m])), "service", "postgres", "", "")
+
+      - record: rca:error_rate
+        expr: |
+          label_replace(
+            sum by (service_name) (rate(rca_http_server_requests_total{status_class="5xx"}[1m]))
+            / sum by (service_name) (rate(rca_http_server_requests_total[1m])),
+          "service", "$1", "service_name", "(.*)")
+      - record: rca:error_rate
+        expr: |
+          label_replace(
+            sum(rate(rca_cache_requests_total{result="error"}[1m])) / sum(rate(rca_cache_requests_total[1m])),
+          "service", "redis", "", "")
+
+      - record: rca:p95_latency_ms
+        expr: label_replace(histogram_quantile(0.95, sum by (le, service_name) (rate(rca_http_server_duration_ms_bucket[1m]))), "service", "$1", "service_name", "(.*)")
+      - record: rca:p95_latency_ms
+        expr: label_replace(histogram_quantile(0.95, sum by (le, service_name) (rate(rca_worker_job_duration_ms_bucket[1m]))), "service", "$1", "service_name", "(.*)")
+      - record: rca:p95_latency_ms
+        expr: label_replace(histogram_quantile(0.95, sum by (le) (rate(rca_db_query_duration_ms_bucket[1m]))), "service", "postgres", "", "")
+
+      - record: rca:cpu_usage
+        expr: label_replace(avg by (service_name) (rca_process_cpu), "service", "$1", "service_name", "(.*)")
+      - record: rca:memory_mb
+        expr: label_replace(max by (service_name) (rca_process_memory_mb), "service", "$1", "service_name", "(.*)")
+      - record: rca:db_pool_in_use
+        expr: label_replace(max by (service_name) (rca_db_pool_in_use), "service", "$1", "service_name", "(.*)")
+      - record: rca:queue_length
+        expr: label_replace(max by (service_name) (rca_worker_queue_length), "service", "$1", "service_name", "(.*)")
+      - record: rca:cache_hit_rate
+        expr: |
+          label_replace(
+            sum(rate(rca_cache_requests_total{result="hit"}[1m])) / sum(rate(rca_cache_requests_total[1m])),
+          "service", "api-service", "", "")
