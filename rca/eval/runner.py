@@ -18,6 +18,7 @@ from rca.config import ROOT, load_env, settings
 from rca.eval.baselines import llm_notools_baseline, rules_baseline
 from rca.eval.report import summarize
 from rca.eval.scoring import score
+from rca.eval.trace import build_trace, write_trace
 from rca.llm.client import LLMClient, ScenarioTimeout
 from rca.snapshot.writer import read_truth
 from rca.validity import check_snapshot
@@ -32,11 +33,12 @@ NEEDS_LLM = {"llm_notools", "agent", "agent_nodefense"}
 
 
 def run(method: str, snapshots: Path, split: str, runs: int, out_dir: Path, offline: bool = False,
-        timeout_s: float | None = None) -> list[dict]:
+        timeout_s: float | None = None, no_fallback: bool | None = None) -> list[dict]:
     load_env()
     timeout_s = timeout_s or settings().get("scenario_timeout_s")
     fn = METHODS[method]
-    llm = LLMClient(offline=offline) if method in NEEDS_LLM else None
+    llm = LLMClient(offline=offline, no_fallback=no_fallback) if method in NEEDS_LLM else None
+    configured = [f"{p['provider']}:{p['model']}" for p in llm.providers] if llm else []
     files = sorted(snapshots.glob("*.db"))
     if not files:
         raise SystemExit(f"no snapshot files in {snapshots}")
@@ -75,6 +77,8 @@ def run(method: str, snapshots: Path, split: str, runs: int, out_dir: Path, offl
                 finally:
                     if llm:
                         llm.end_scenario()
+                if llm and llm.provider_failed and out.get("status") == "error":
+                    out["status"] = "provider_failed"  # no fallback: the primary provider failed
                 latency = round(time.time() - t0, 2)
                 row = {"scenario": backend.meta["scenario_id"], "fault_type": truth["fault_type"],
                        "variation": truth["variation"], "method": method, "run": run_i,
@@ -82,12 +86,16 @@ def run(method: str, snapshots: Path, split: str, runs: int, out_dir: Path, offl
                        "steps": out["steps"], "latency_s": latency, "error": out["error"],
                        "status": out.get("status", "ok"), "models": out["usage"].get("models", []),
                        "fallback_used": bool(out["usage"].get("fallback_calls")),
+                       "configured_providers": configured, "no_fallback": bool(llm and llm.no_fallback),
                        "usage": out["usage"], "report": out["report"]}
                 rows.append(row)
                 fout.write(json.dumps(row) + "\n")
                 (trace_dir / f"{row['scenario']}_run{run_i}.json").write_text(
                     json.dumps({**row, "calls": out["calls"]}, indent=1), encoding="utf-8")
-                mark = {"timeout": "TMO", "budget": "BUD"}.get(row["status"]) or (
+                if llm:
+                    trace = build_trace(row, llm.trace, out["calls"], truth, configured, llm.no_fallback)
+                    write_trace(trace_dir, trace)
+                mark = {"timeout": "TMO", "budget": "BUD", "provider_failed": "PRF"}.get(row["status"]) or (
                     "OK " if row["category_correct"] else "BAD")
                 got = (out["report"] or {}).get("root_cause_category")
                 print(f"[{mark}] {row['scenario']} run {run_i}: got {got}, "
@@ -108,8 +116,11 @@ def main() -> None:
     ap.add_argument("--out", default=str(ROOT / "results"))
     ap.add_argument("--timeout", type=float, default=None, help="seconds per scenario (default: settings.yaml)")
     ap.add_argument("--offline", action="store_true", help="use cached LLM replies only")
+    ap.add_argument("--no-fallback", action="store_true", default=None,
+                    help="use the primary provider only; a failure ends the run as provider_failed "
+                         "(env var RCA_NO_FALLBACK=1 does the same)")
     a = ap.parse_args()
-    rows = run(a.method, Path(a.snapshots), a.split, a.runs, Path(a.out), a.offline, a.timeout)
+    rows = run(a.method, Path(a.snapshots), a.split, a.runs, Path(a.out), a.offline, a.timeout, a.no_fallback)
     table = summarize(rows)
     print("\n" + table)
     (Path(a.out) / f"summary_{a.method}.md").write_text(table + "\n", encoding="utf-8")

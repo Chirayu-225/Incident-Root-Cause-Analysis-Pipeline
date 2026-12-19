@@ -6,6 +6,10 @@
 - Every call is logged with its provider and model. A fallback is shown as an error.
 - An optional scenario deadline stops all calls and waits (ScenarioTimeout).
 - Output is validated with Pydantic; one repair retry on invalid JSON.
+- Every HTTP attempt is recorded in `LLMClient.trace` (messages sent, raw reply, tokens, status, waits) so a run
+  can be inspected afterwards (rca/eval/trace.py). Recording changes no behaviour.
+- `no_fallback=True` (or the env var RCA_NO_FALLBACK=1) uses the primary provider only: a failure ends the call
+  with an LLMError and sets `provider_failed`; the fallback is never tried.
 """
 from __future__ import annotations
 
@@ -75,9 +79,12 @@ def extract_json(text: str) -> str:
 
 
 class LLMClient:
-    def __init__(self, cfg: dict | None = None, offline: bool = False):
+    def __init__(self, cfg: dict | None = None, offline: bool = False, no_fallback: bool | None = None):
         cfg = cfg or settings()["llm"]
-        self.providers = [p for p in (cfg.get("primary"), cfg.get("fallback")) if p]
+        if no_fallback is None:
+            no_fallback = os.environ.get("RCA_NO_FALLBACK", "").strip().lower() in ("1", "true", "yes")
+        self.no_fallback = no_fallback
+        self.providers = [p for p in (cfg.get("primary"), None if no_fallback else cfg.get("fallback")) if p]
         self.temperature = cfg.get("temperature", 0)
         self.max_tokens = cfg.get("max_tokens", 1500)
         self.timeout = cfg.get("timeout_s", 60)
@@ -88,10 +95,14 @@ class LLMClient:
         self.offline = offline  # True = cache only, never call the network
         self.deadline: float | None = None
         self._last_call = 0.0
+        self.trace: list[dict] = []           # one entry per HTTP attempt (or disk-cache hit)
+        self.provider_failed: str | None = None   # set when no_fallback is on and the primary provider failed
 
     # ---------- scenario time limit ----------
     def start_scenario(self, seconds: float | None) -> None:
         self.deadline = time.time() + seconds if seconds else None
+        self.trace = []
+        self.provider_failed = None
 
     def end_scenario(self) -> None:
         self.deadline = None
@@ -131,7 +142,10 @@ class LLMClient:
             tokens = f"{meta.get('prompt_tokens', 0)}+{meta.get('completion_tokens', 0)}"
             log(f"call ok: {meta['provider']}:{meta['model']} cached={meta['cached']} tokens={tokens}")
             return obj, meta
-        raise LLMError("; ".join(errors) or "no provider configured")
+        why = "; ".join(errors) or "no provider configured"
+        if self.no_fallback:
+            self.provider_failed = why
+        raise LLMError(why)
 
     def _warn_fallback(self, p: dict, why: str, i: int) -> None:
         nxt = self.providers[i + 1] if i + 1 < len(self.providers) else None
@@ -148,14 +162,26 @@ class LLMClient:
             meta_total.update({k: meta[k] for k in ("provider", "model", "cached")})
             meta_total["latency_s"] = round(meta_total.get("latency_s", 0) + (meta.get("latency_s") or 0), 3)
             try:
-                return model_cls.model_validate_json(extract_json(text)), meta_total
+                obj = model_cls.model_validate_json(extract_json(text)), meta_total
+                if self.trace:
+                    self.trace[-1]["parsed"] = obj[0].model_dump(exclude_none=True)
+                return obj
             except (ValidationError, ValueError) as e:
+                if self.trace:
+                    self.trace[-1]["parse_error"] = str(e)[:600]
                 msgs = msgs + [
                     {"role": "assistant", "content": text},
                     {"role": "user", "content": f"That reply is invalid: {str(e)[:600]}\n"
                                                 f"Reply again with one valid JSON object."},
                 ]
         raise LLMError("invalid output twice")
+
+    @staticmethod
+    def _entry(p: dict, msgs: list[dict], **kw) -> dict:
+        return {"provider": p["provider"], "model": p["model"], "messages": list(msgs), "cached": False,
+                "status": None, "prompt_tokens": None, "completion_tokens": None, "cached_tokens": None,
+                "waited_s": 0, "interval_wait_s": 0, "latency_s": None, "raw_reply": None, "reasoning": None,
+                "parsed": None, "parse_error": None, "error": None, **kw}
 
     def _chat(self, p: dict, key: str, msgs: list[dict]) -> tuple[str, dict]:
         payload = {"model": p["model"], "messages": msgs, "temperature": self.temperature,
@@ -168,6 +194,9 @@ class LLMClient:
         cache_file = self.cache_dir / f"{digest}.json"
         if cache_file.exists():
             d = json.loads(cache_file.read_text(encoding="utf-8"))
+            self.trace.append(self._entry(p, msgs, cached=True, raw_reply=d["text"], status=None,
+                                          prompt_tokens=d["meta"].get("prompt_tokens"),
+                                          completion_tokens=d["meta"].get("completion_tokens")))
             return d["text"], {**d["meta"], "cached": True}
         if self.offline:
             raise LLMError("cache miss in offline mode")
@@ -175,6 +204,7 @@ class LLMClient:
         last = "no attempt"
         for attempt in range(4):
             wait = self.min_interval - (time.time() - self._last_call)
+            entry = self._entry(p, msgs, interval_wait_s=round(max(wait, 0), 3))
             if wait > 0:
                 self._sleep(wait)
             left = self._remaining()
@@ -186,8 +216,12 @@ class LLMClient:
                                headers={"Authorization": f"Bearer {key}"})
             except httpx.HTTPError as e:
                 last = f"network error: {e}"
+                entry.update(error=last[:300], waited_s=2 ** attempt)
+                self.trace.append(entry)
                 self._sleep(2 ** attempt)
                 continue
+            entry.update(status=r.status_code, latency_s=round(time.time() - t0, 3))
+            self.trace.append(entry)
             if r.status_code == 429 or r.status_code >= 500:
                 last = f"HTTP {r.status_code}"
                 retry_after = r.headers.get("retry-after")
@@ -196,12 +230,15 @@ class LLMClient:
                 if delay > self.max_wait:  # e.g. a daily quota: switch provider instead of hanging
                     raise LLMError(f"{last}, retry-after {delay:.0f} s is over the {self.max_wait:.0f} s cap")
                 log(f"{p['provider']} {last}, retrying in {delay:.0f} s")
+                entry["waited_s"] = delay
                 self._sleep(delay)
                 continue
             if r.status_code == 400 and "output_parse_failed" in r.text:  # Groq could not parse the model output
                 last = "HTTP 400 output_parse_failed"
+                entry["error"] = r.text[:500]
                 continue
             if r.status_code >= 400:
+                entry["error"] = r.text[:500]
                 raise LLMError(f"HTTP {r.status_code}: {r.text[:300]}")
             d = r.json()
             message = d["choices"][0]["message"]
@@ -211,6 +248,9 @@ class LLMClient:
                 start = reasoning.find('{"action"')
                 text = reasoning[start:] if start >= 0 else ""
             usage = d.get("usage") or {}
+            entry.update(raw_reply=text, reasoning=(message.get("reasoning") or "")[:4000] or None,
+                         prompt_tokens=usage.get("prompt_tokens"), completion_tokens=usage.get("completion_tokens"),
+                         cached_tokens=(usage.get("prompt_tokens_details") or {}).get("cached_tokens"))
             meta = {"provider": p["provider"], "model": p["model"], "cached": False,
                     "prompt_tokens": usage.get("prompt_tokens"), "completion_tokens": usage.get("completion_tokens"),
                     "latency_s": round(time.time() - t0, 3)}
