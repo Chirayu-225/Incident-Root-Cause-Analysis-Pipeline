@@ -16,6 +16,11 @@ from rca.backends.base import TelemetryBackend
 from rca.config import ROOT, settings
 from rca.trace_universe import TRACE_LIMIT, in_universe
 
+SLICE_S = 30            # every Tempo search runs in slices of this many seconds; neighbours overlap by 1 s
+SLICE_MAX = 20_000      # a slice that returns this many traces may be cut off: stop, never go on silently
+LOG_CHUNK_S = 60        # every Loki query covers at most this many seconds
+LOG_LIMIT = 5000        # Loki's limit per query; a chunk that returns this many rows may be cut off
+
 LEVEL_NAMES = {"DEBUG": ["DEBUG"], "INFO": ["INFO"], "WARN": ["WARN", "WARNING"], "ERROR": ["ERROR", "CRITICAL"]}
 
 
@@ -77,23 +82,58 @@ class LiveBackend(TelemetryBackend):
         q = f'{selector} | severity_text=~"{"|".join(names)}"'
         if substring:
             q += f' |~ "(?i){re.escape(substring).replace(chr(34), chr(92) + chr(34))}"'
-        data = self._get(f"{self.loki}/loki/api/v1/query_range", {
-            "query": q, "start": s * 10**9, "end": (e + 1) * 10**9 - 1, "limit": 5000, "direction": "backward"})
         rows = []
-        for stream in data.get("data", {}).get("result", []):
-            labels = stream.get("stream", {})
-            sev = labels.get("severity_text", "INFO").upper().replace("WARNING", "WARN").replace("CRITICAL", "ERROR")
-            for ts_ns, line in stream.get("values", []):
-                rows.append({"ts": int(ts_ns) // 10**9, "service": labels.get("service_name", "unknown"),
-                             "severity": sev, "message": line, "trace_id": labels.get("trace_id") or None})
+        for c0 in range(s, max(e, s) + 1, LOG_CHUNK_S):  # chunks do not overlap, so no row is read twice
+            c1 = min(c0 + LOG_CHUNK_S - 1, e)
+            data = self._get(f"{self.loki}/loki/api/v1/query_range", {
+                "query": q, "start": c0 * 10**9, "end": (c1 + 1) * 10**9 - 1, "limit": LOG_LIMIT,
+                "direction": "backward"})
+            chunk = []
+            for stream in data.get("data", {}).get("result", []):
+                labels = stream.get("stream", {})
+                sev = labels.get("severity_text", "INFO").upper().replace("WARNING", "WARN").replace(
+                    "CRITICAL", "ERROR")
+                for ts_ns, line in stream.get("values", []):
+                    chunk.append({"ts": int(ts_ns) // 10**9, "service": labels.get("service_name", "unknown"),
+                                  "severity": sev, "message": line, "trace_id": labels.get("trace_id") or None})
+            if len(chunk) >= LOG_LIMIT:
+                raise RuntimeError(f"Loki returned {len(chunk)} rows for {c0}..{c1}, the query limit; "
+                                   f"the logs may be cut off")
+            rows += chunk
         return rows
 
-    # Tempo: search returns trace IDs and the matching spans. Never cut silently.
+    # Tempo: search returns trace IDs and the matching spans. The window is searched in slices of SLICE_S seconds
+    # (slice i covers [t0, min(t0 + SLICE_S, e)], so neighbours share one second). Results are merged by trace ID
+    # and the spans of a trace seen in several slices are merged without duplicates. Never cut silently.
     def _search(self, params: dict) -> list[dict]:
-        traces = self._get(f"{self.tempo}/api/search", {**params, "limit": TRACE_LIMIT}).get("traces", [])
-        if len(traces) >= TRACE_LIMIT:
-            raise RuntimeError(f"Tempo search reached the limit of {TRACE_LIMIT} traces; shorten the window")
-        return traces
+        s, e = int(params["start"]), int(params["end"])
+        merged: dict[str, dict] = {}
+        spans_of: dict[str, dict] = {}
+        t0 = s
+        while True:
+            t1 = min(t0 + SLICE_S, e)
+            traces = self._get(f"{self.tempo}/api/search",
+                               {**params, "start": t0, "end": t1, "limit": TRACE_LIMIT}).get("traces", [])
+            if len(traces) >= SLICE_MAX:
+                raise RuntimeError(f"Tempo search for {t0}..{t1} returned {len(traces)} traces, the cut-off size "
+                                   f"({SLICE_MAX}); the result may be cut off")
+            for t in traces:
+                tid = _hex_id(t["traceID"]).rjust(32, "0")
+                merged.setdefault(tid, t)
+                seen = spans_of.setdefault(tid, {})
+                for ss in t.get("spanSets") or [t.get("spanSet") or {}]:
+                    for sp in ss.get("spans", []):
+                        seen.setdefault(sp.get("spanID") or (sp.get("startTimeUnixNano"), sp.get("name")), sp)
+            if t1 >= e:
+                break
+            t0 += SLICE_S
+        out = []
+        for tid, t in merged.items():
+            t = {k: v for k, v in t.items() if k not in ("spanSet", "spanSets")}
+            if spans_of[tid]:
+                t["spanSets"] = [{"spans": list(spans_of[tid].values())}]
+            out.append(t)
+        return out
 
     def _error_trace_ids(self, s, e) -> set[str]:
         if (s, e) not in self._err_cache:

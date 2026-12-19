@@ -1,0 +1,121 @@
+"""LiveBackend slices its Tempo and Loki queries and never cuts a result silently. Fake HTTP, no Docker."""
+import pytest
+
+from rca.backends.live import LOG_LIMIT, SLICE_MAX, LiveBackend
+
+T = 1_000_000_000  # window start used in the tests
+
+
+class Resp:
+    def __init__(self, data):
+        self.data, self.text = data, str(data)[:200]
+
+    def raise_for_status(self):
+        pass
+
+    def json(self):
+        return self.data
+
+
+class Fake:
+    """Answers /api/search from a list of (trace_id, span_id, start_s, duration_ms) and Loki from `loki`."""
+
+    def __init__(self, spans=(), loki=None):
+        self.spans, self.loki, self.calls = list(spans), loki, []
+
+    def get(self, url, params=None):
+        self.calls.append((url, dict(params or {})))
+        if "/api/search" in url:
+            lo, hi = params["start"], params["end"]
+            by_trace = {}
+            for tid, sid, start, dur in self.spans:
+                if lo <= start <= hi:
+                    by_trace.setdefault(tid, []).append({
+                        "spanID": sid, "name": "op", "startTimeUnixNano": str(int(start * 1e9)),
+                        "durationNanos": str(int(dur * 1e6)), "attributes": []})
+            return Resp({"traces": [{"traceID": t, "spanSets": [{"spans": sp}]} for t, sp in by_trace.items()]})
+        return Resp(self.loki(params))
+
+
+def backend(fake):
+    b = LiveBackend(T + 120, T, "alert")
+    b.http = fake
+    return b
+
+
+def tid(n):
+    return f"{n:032x}"
+
+
+def test_search_is_sliced_with_one_second_overlap():
+    fake = Fake()
+    backend(fake)._search({"start": T, "end": T + 100})
+    got = [(p["start"] - T, p["end"] - T) for _, p in fake.calls]
+    assert got == [(0, 30), (30, 60), (60, 90), (90, 100)]
+
+
+def test_search_of_a_short_window_is_one_slice():
+    fake = Fake()
+    backend(fake)._search({"start": T, "end": T + 10})
+    assert [(p["start"] - T, p["end"] - T) for _, p in fake.calls] == [(0, 10)]
+
+
+def test_traces_from_several_slices_are_merged_without_duplicate_spans():
+    a = tid(1)
+    # span "s2" starts at second 30, in both slices [0,30] and [30,60]; "s1" only in the first, "s3" only in the second
+    fake = Fake([(a, "s1", T + 10, 5), (a, "s2", T + 30, 5), (a, "s3", T + 45, 9), (tid(2), "x", T + 59, 1)])
+    out = backend(fake)._search({"start": T, "end": T + 60})
+    assert sorted(t["traceID"] for t in out) == [tid(1), tid(2)]
+    spans = next(t for t in out if t["traceID"] == a)["spanSets"][0]["spans"]
+    assert sorted(sp["spanID"] for sp in spans) == ["s1", "s2", "s3"]
+
+
+def test_find_traces_keeps_the_slowest_matching_span_across_slices():
+    a = tid(10)
+    fake = Fake([(a, "fast", T + 5, 20), (a, "slow", T + 50, 900)])
+    out = backend(fake)._find_traces("api-service", 0, "any", T, T + 60)
+    assert len(out) == 1 and out[0]["duration_ms"] == 900 and out[0]["trace_id"] == a
+
+
+def test_universe_and_error_search_use_slices():
+    fake = Fake([(tid(10), "s", T + 5, 1)])
+    b = backend(fake)
+    assert b.universe_trace_ids(T, T + 70) == [tid(10)]
+    starts = [p["start"] - T for _, p in fake.calls]
+    assert starts.count(0) == 2 and starts.count(60) == 2  # error search + universe search, 3 slices each
+    assert len(fake.calls) == 6
+
+
+def test_a_slice_with_20000_traces_raises():
+    class Many(Fake):
+        def get(self, url, params=None):
+            return Resp({"traces": [{"traceID": tid(i)} for i in range(SLICE_MAX)]})
+    with pytest.raises(RuntimeError, match="20000"):
+        backend(Many())._search({"start": T, "end": T + 10})
+    class Almost(Fake):
+        def get(self, url, params=None):
+            return Resp({"traces": [{"traceID": tid(i)} for i in range(SLICE_MAX - 1)]})
+    assert len(backend(Almost())._search({"start": T, "end": T + 10})) == SLICE_MAX - 1
+
+
+def loki_rows(n, base):
+    return {"data": {"result": [{"stream": {"service_name": "api-service", "severity_text": "ERROR"},
+                                 "values": [[str((base + i % 50) * 10**9), f"m{i}"] for i in range(n)]}]}}
+
+
+def test_logs_are_read_in_60_second_chunks_and_merged():
+    def loki(p):
+        return loki_rows(3, p["start"] // 10**9)
+    fake = Fake(loki=loki)
+    rows = backend(fake)._logs("any", ["ERROR"], "", T, T + 130)
+    spans = [((p["start"] // 10**9) - T, ((p["end"] + 1) // 10**9) - T) for _, p in fake.calls]
+    assert spans == [(0, 60), (60, 120), (120, 131)]
+    assert len(rows) == 9 and {r["service"] for r in rows} == {"api-service"}
+
+
+def test_a_log_chunk_with_5000_rows_raises():
+    fake = Fake(loki=lambda p: loki_rows(LOG_LIMIT, p["start"] // 10**9))
+    with pytest.raises(RuntimeError, match="5000"):
+        backend(fake)._logs("any", ["ERROR"], "", T, T + 130)
+    ok = Fake(loki=lambda p: loki_rows(LOG_LIMIT - 1, p["start"] // 10**9))
+    assert len(backend(ok)._logs("any", ["ERROR"], "", T, T + 10)) == LOG_LIMIT - 1

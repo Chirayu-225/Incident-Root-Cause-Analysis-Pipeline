@@ -50,5 +50,11 @@ def test_parity():
     ]
     diffs = []
     for tool, args in calls:
-        diffs += [f"{tool} {args}: {d}" for d in same(getattr(snap, tool)(**args), getattr(live, tool)(**args))]
+        want, got = getattr(snap, tool)(**args), getattr(live, tool)(**args)
+        found = [f"{tool} {args}: {d}" for d in same(want, got)]
+        if found and tool == "find_traces":  # diagnostics: which traces are only on one side
+            a_ids, b_ids = {t["trace_id"] for t in want["traces"]}, {t["trace_id"] for t in got["traces"]}
+            found.append(f"{tool} {args}: count snapshot {want['count']}, live {got['count']}; "
+                         f"only in snapshot {sorted(a_ids - b_ids)[:3]}; only in live {sorted(b_ids - a_ids)[:3]}")
+        diffs += found
     assert not diffs, "\n".join(diffs[:30])

@@ -12,7 +12,8 @@ from rca.backends.live import LiveBackend
 from rca.config import settings
 from rca.snapshot.writer import SnapshotWriter
 
-MAX_TRACES = 8000  # the export stops with an error above this; it never cuts silently
+MAX_TRACES = 20000  # the export stops with an error above this; it never cuts silently
+MAX_TAIL_GAP_S = 90  # the last saved trace must start within this many seconds of the window end
 
 
 def export(path: Path, *, scenario_id: str, split: str, alert_ts: int, alert_text: str, window_start: int,
@@ -36,12 +37,24 @@ def export(path: Path, *, scenario_id: str, split: str, alert_ts: int, alert_tex
         if len(trace_ids) > MAX_TRACES:
             raise RuntimeError(f"{len(trace_ids)} traces in the universe; the limit is {MAX_TRACES}")
         print(f"  saving {len(trace_ids)} traces", flush=True)
+        last_start = None  # start of the latest saved trace
         for tid in trace_ids:
+            spans = live._trace_spans(tid)
             w.add_spans([(sp["trace_id"], sp["span_id"], sp["parent_id"], sp["service"], sp["name"],
-                          sp["start_ts"], sp["duration_ms"], sp["status"]) for sp in live._trace_spans(tid)])
+                          sp["start_ts"], sp["duration_ms"], sp["status"]) for sp in spans])
+            if spans:
+                start = min(sp["start_ts"] for sp in spans)
+                last_start = start if last_start is None else max(last_start, start)
 
         w.add_deploys([(d["ts"], d["service"], d["kind"], d.get("detail", "")) for d in live._deploys(s, e)])
         w.add_service_map([tuple(x) for x in settings()["service_map"]])
         w.set_truth(truth["fault_type"], truth["component"], truth["variation"],
                     truth["accepted_categories"], truth["accepted_components"])
+    gap = None if last_start is None else e - last_start
+    print("  no trace saved" if gap is None else f"  last saved trace starts {gap:.0f} s before the window end")
+    if gap is None or gap > MAX_TAIL_GAP_S:  # traces at the end of the window are missing
+        path.unlink(missing_ok=True)  # do not leave a snapshot that looks complete
+        raise RuntimeError("the export lost the end of the window: " + (
+            "no trace was saved" if gap is None else f"the last saved trace starts {gap:.0f} s before the window "
+            f"end (the limit is {MAX_TAIL_GAP_S} s)"))
     return path
