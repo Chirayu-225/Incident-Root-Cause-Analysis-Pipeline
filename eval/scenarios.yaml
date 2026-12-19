@@ -17,7 +17,7 @@
 defaults:
   warmup_s: 300          # healthy traffic before the fault
   fault_s: 180           # fault active before the alert fires (>= 3 min for [1m] windows)
-  flush_s: 30            # wait for the last scrape before export
+  flush_s: 180           # 180 s: hung requests finish in a burst at fault end; 30 s was not enough in bad_config_deploy_v1 (experiment)
 
 traffic: {low: 12, normal: 20, high: 35}   # k6 requests per second
 
