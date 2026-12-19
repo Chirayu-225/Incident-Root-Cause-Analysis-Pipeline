@@ -52,7 +52,7 @@ leak_terms: [inject, fault, chaos, toxiproxy, toxic, experiment, scenario, groun
 
 faults:
   slow_db_query:
-    alert: "p95 latency of api-service above 1 s"
+    alert: "p95 latency of api-service above 50 ms"
     accepted_categories: [slow_db_query]
     accepted_components: [postgres]
     services:
@@ -66,7 +66,7 @@ faults:
       signals:
     # strength = share of slow order lookups. Only the alert threshold is solid; the rest is unmeasured.
       - {id: db_p95, kind: metric, service: postgres, metric: p95_latency_ms, stat: max, compare: ratio, direction: up, threshold: 5, basis: guess, todo: true}
-      - {id: api_p95, kind: metric, service: api-service, metric: p95_latency_ms, stat: max, compare: absolute, direction: up, threshold: 1000, basis: alert}
+      - {id: api_p95, kind: metric, service: api-service, metric: p95_latency_ms, stat: max, compare: absolute, direction: up, threshold: 50, basis: alert}
       - {id: slow_log, kind: log, service: order-service, severity: WARN, patterns: ["took"], threshold: 3, basis: guess, todo: true}
     inject:
       - {type: sql, sql: "DROP INDEX IF EXISTS orders_customer_idx"}

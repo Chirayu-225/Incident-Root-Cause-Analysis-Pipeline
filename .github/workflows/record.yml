@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       ids:
-        description: "Scenario IDs separated by spaces"
+        description: "Scenario IDs separated by spaces (each one is recorded in its own job)"
         required: true
       ref:
         description: "Branch or tag to record from"
@@ -15,9 +15,32 @@ permissions:
   contents: read
 
 jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      ids: ${{ steps.ids.outputs.ids }}
+    steps:
+      - name: Check the scenario IDs and build the matrix
+        id: ids
+        env:
+          IDS: ${{ inputs.ids }}
+        run: |
+          for id in $IDS; do
+            if ! [[ "$id" =~ ^[a-z_0-9]+$ ]]; then echo "::error::bad id: $id"; exit 1; fi
+          done
+          json=$(printf '%s\n' $IDS | jq -R . | jq -sc 'unique')
+          if [ "$json" = "[]" ]; then echo "::error::no scenario id given"; exit 1; fi
+          echo "ids=$json" >> "$GITHUB_OUTPUT"
+
   record:
+    needs: plan
+    name: record ${{ matrix.id }}
     runs-on: ubuntu-latest
     timeout-minutes: 240
+    strategy:
+      fail-fast: false          # one failed scenario must not cancel the others
+      matrix:
+        id: ${{ fromJSON(needs.plan.outputs.ids) }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -26,30 +49,28 @@ jobs:
         with:
           python-version: "3.11"
       - run: pip install -e '.[dev]'
-      - name: Record and check each scenario
+      - name: Record and check ${{ matrix.id }}
         env:
-          IDS: ${{ inputs.ids }}
+          ID: ${{ matrix.id }}
         run: |
-          : > failures.txt
-          for id in $IDS; do
-            if ! [[ "$id" =~ ^[a-z_0-9]+$ ]]; then echo "bad id: $id" >> failures.txt; continue; fi
-            echo "::group::$id"
-            if make record-one ID="$id" && make check-snapshot ID="$id"; then echo "ok $id"; else
-              echo "FAILED $id" >> failures.txt
-              docker compose --profile app --profile telemetry logs --tail 150 tempo || true
-              python scripts/parity_diag.py snapshots/recorded/$id.db || true
-            fi
-            echo "::endgroup::"
-          done
-          { echo '### Validity'; echo '```'; python -m rca.validity snapshots/recorded || true; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
-          cat failures.txt
-          test ! -s failures.txt
+          if make record-one ID="$ID" && make check-snapshot ID="$ID"; then
+            echo "ok $ID"
+          else
+            echo "FAILED $ID"
+            docker compose --profile app --profile telemetry logs --tail 150 tempo || true
+            python scripts/parity_diag.py snapshots/recorded/$ID.db || true
+            exit 1
+          fi
+      - name: Validity summary
+        if: always()
+        env:
+          ID: ${{ matrix.id }}
+        run: |
+          { echo "### Validity: $ID"; echo '```'; python -m rca.validity snapshots/recorded/$ID.db || true; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: snapshots-${{ github.run_id }}
-          path: |
-            snapshots/recorded/*.db
-            failures.txt
+          name: snapshots-${{ matrix.id }}
+          path: snapshots/recorded/${{ matrix.id }}.db
           if-no-files-found: warn
           retention-days: 1
