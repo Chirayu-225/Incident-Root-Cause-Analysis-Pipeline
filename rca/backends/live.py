@@ -18,7 +18,7 @@ from rca.trace_universe import TRACE_LIMIT, in_universe
 
 SLICE_S = 30            # every Tempo search runs in slices of this many seconds; neighbours overlap by 1 s
 SLICE_MAX = 20_000      # a slice that returns this many traces may be cut off: stop, never go on silently
-LOG_CHUNK_S = 60        # every Loki query covers at most this many seconds
+LOG_CHUNK_S = 10        # every Loki query covers at most this many seconds
 LOG_LIMIT = 5000        # Loki's limit per query; a chunk that returns this many rows may be cut off
 
 LEVEL_NAMES = {"DEBUG": ["DEBUG"], "INFO": ["INFO"], "WARN": ["WARN", "WARNING"], "ERROR": ["ERROR", "CRITICAL"]}

@@ -103,7 +103,8 @@ def loki_rows(n, base):
                                  "values": [[str((base + i % 50) * 10**9), f"m{i}"] for i in range(n)]}]}}
 
 
-def test_logs_are_read_in_60_second_chunks_and_merged():
+def test_logs_are_read_in_60_second_chunks_and_merged(monkeypatch):
+    monkeypatch.setattr("rca.backends.live.LOG_CHUNK_S", 60)  # the chunk size is a setting; this test uses 60
     def loki(p):
         return loki_rows(3, p["start"] // 10**9)
     fake = Fake(loki=loki)
@@ -113,9 +114,21 @@ def test_logs_are_read_in_60_second_chunks_and_merged():
     assert len(rows) == 9 and {r["service"] for r in rows} == {"api-service"}
 
 
-def test_a_log_chunk_with_5000_rows_raises():
+def test_a_log_chunk_with_5000_rows_raises(monkeypatch):
+    monkeypatch.setattr("rca.backends.live.LOG_CHUNK_S", 60)
     fake = Fake(loki=lambda p: loki_rows(LOG_LIMIT, p["start"] // 10**9))
     with pytest.raises(RuntimeError, match="5000"):
         backend(fake)._logs("any", ["ERROR"], "", T, T + 130)
     ok = Fake(loki=lambda p: loki_rows(LOG_LIMIT - 1, p["start"] // 10**9))
     assert len(backend(ok)._logs("any", ["ERROR"], "", T, T + 10)) == LOG_LIMIT - 1
+
+
+def test_a_60_second_window_makes_6_loki_calls_without_overlap_or_gaps():
+    fake = Fake(loki=lambda p: loki_rows(1, p["start"] // 10**9))
+    backend(fake)._logs("any", ["ERROR"], "", T, T + 59)  # 60 seconds: T .. T+59
+    ranges = [(p["start"], p["end"]) for _, p in fake.calls]
+    assert len(ranges) == 6
+    assert ranges[0][0] == T * 10**9 and ranges[-1][1] == (T + 60) * 10**9 - 1
+    for (_, prev_end), (start, _) in zip(ranges, ranges[1:], strict=False):
+        assert start == prev_end + 1  # the next chunk starts right after the previous one ends
+    assert all(end - start + 1 == 10 * 10**9 for start, end in ranges)
