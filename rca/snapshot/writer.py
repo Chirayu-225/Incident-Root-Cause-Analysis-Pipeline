@@ -61,6 +61,7 @@ class SnapshotWriter:
             self.close()
         else:
             self.conn.close()
+            self.path.unlink(missing_ok=True)  # never leave a half-written snapshot behind
 
 
 def read_truth(path: str | Path) -> dict:

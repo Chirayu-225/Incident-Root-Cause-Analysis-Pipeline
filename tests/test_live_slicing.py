@@ -170,3 +170,28 @@ def test_a_60_second_window_makes_6_loki_calls_without_overlap_or_gaps():
     for (_, prev_end), (start, _) in zip(ranges, ranges[1:], strict=False):
         assert start == prev_end + 1  # the next chunk starts right after the previous one ends
     assert all(end - start + 1 == 10 * 10**9 for start, end in ranges)
+
+
+def test_export_stops_and_leaves_no_file_when_a_trace_fetch_fails(tmp_path, monkeypatch):
+    from recorder import exporter
+
+    class Stack(Fake):  # Prometheus and Loki answer with nothing; Tempo fails for one trace
+        def get(self, url, params=None):
+            if url.endswith("/api/traces/" + tid(20)):
+                return httpx.Response(500, text="boom", request=httpx.Request("GET", url))
+            if "/api/v1/query_range" in url or "/loki/" in url:
+                return Resp({"data": {"result": []}})
+            return super().get(url, params)
+
+    def live(alert_ts, window_start, alert_text, **kw):
+        b = LiveBackend(alert_ts, window_start, alert_text, **kw)
+        b.http = Stack([(tid(n), "s", T + 5, n) for n in (10, 20, 30)])
+        return b
+    monkeypatch.setattr(exporter, "LiveBackend", live)
+    path = tmp_path / "snap.db"
+    truth = {"fault_type": "queue_backlog", "component": "worker-service", "variation": "v",
+             "accepted_categories": ["queue_backlog"], "accepted_components": ["worker-service"]}
+    with pytest.raises(httpx.HTTPStatusError, match="boom"):
+        exporter.export(path, scenario_id="x", split="tune", alert_ts=T + 60, alert_text="a", window_start=T,
+                        truth=truth)
+    assert not path.exists()

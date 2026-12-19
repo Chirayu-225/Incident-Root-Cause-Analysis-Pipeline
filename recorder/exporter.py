@@ -39,7 +39,7 @@ def export(path: Path, *, scenario_id: str, split: str, alert_ts: int, alert_tex
         print(f"  saving {len(trace_ids)} traces", flush=True)
         last_start = None  # start of the latest saved trace
         for tid in trace_ids:
-            spans = live._trace_spans(tid)
+            spans = live._fetch_spans(tid)
             w.add_spans([(sp["trace_id"], sp["span_id"], sp["parent_id"], sp["service"], sp["name"],
                           sp["start_ts"], sp["duration_ms"], sp["status"]) for sp in spans])
             if spans:
