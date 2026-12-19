@@ -105,7 +105,8 @@ class LiveBackend(TelemetryBackend):
     # Tempo: search returns trace IDs and the matching spans. The window is searched in slices of SLICE_S seconds
     # (slice i covers [t0, min(t0 + SLICE_S, e)], so neighbours share one second). Results are merged by trace ID
     # and the spans of a trace seen in several slices are merged without duplicates. Never cut silently.
-    def _search(self, params: dict) -> list[dict]:
+    def _search(self, params: dict, debug: list | None = None) -> list[dict]:
+        """debug: an optional list; it gets one (slice start, slice end, trace IDs found) per slice."""
         s, e = int(params["start"]), int(params["end"])
         merged: dict[str, dict] = {}
         spans_of: dict[str, dict] = {}
@@ -117,6 +118,8 @@ class LiveBackend(TelemetryBackend):
             if len(traces) >= SLICE_MAX:
                 raise RuntimeError(f"Tempo search for {t0}..{t1} returned {len(traces)} traces, the cut-off size "
                                    f"({SLICE_MAX}); the result may be cut off")
+            if debug is not None:
+                debug.append((t0, t1, {_hex_id(t["traceID"]).rjust(32, "0") for t in traces}))
             for t in traces:
                 tid = _hex_id(t["traceID"]).rjust(32, "0")
                 merged.setdefault(tid, t)
