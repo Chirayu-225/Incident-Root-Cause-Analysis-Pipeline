@@ -1,4 +1,5 @@
 """LiveBackend slices its Tempo and Loki queries and never cuts a result silently. Fake HTTP, no Docker."""
+import httpx
 import pytest
 
 from rca.backends.live import LOG_LIMIT, SLICE_MAX, LiveBackend
@@ -18,10 +19,11 @@ class Resp:
 
 
 class Fake:
-    """Answers /api/search from a list of (trace_id, span_id, start_s, duration_ms) and Loki from `loki`."""
+    """Answers /api/search and /api/traces/<id> from a list of (trace_id, span_id, start_s, duration_ms),
+    and Loki from `loki`. Every span belongs to api-service. Search leaves out the span IDs in `not_in_search`."""
 
-    def __init__(self, spans=(), loki=None):
-        self.spans, self.loki, self.calls = list(spans), loki, []
+    def __init__(self, spans=(), loki=None, not_in_search=()):
+        self.spans, self.loki, self.not_in_search, self.calls = list(spans), loki, set(not_in_search), []
 
     def get(self, url, params=None):
         self.calls.append((url, dict(params or {})))
@@ -29,11 +31,17 @@ class Fake:
             lo, hi = params["start"], params["end"]
             by_trace = {}
             for tid, sid, start, dur in self.spans:
-                if lo <= start <= hi:
+                if lo <= start <= hi and sid not in self.not_in_search:
                     by_trace.setdefault(tid, []).append({
                         "spanID": sid, "name": "op", "startTimeUnixNano": str(int(start * 1e9)),
                         "durationNanos": str(int(dur * 1e6)), "attributes": []})
             return Resp({"traces": [{"traceID": t, "spanSets": [{"spans": sp}]} for t, sp in by_trace.items()]})
+        if "/api/traces/" in url:
+            spans = [{"spanId": sid, "name": "op", "startTimeUnixNano": str(int(start * 1e9)),
+                      "endTimeUnixNano": str(int(start * 1e9) + int(dur * 1e6))}
+                     for tid, sid, start, dur in self.spans if tid == url.rsplit("/", 1)[1]]
+            service = [{"key": "service.name", "value": {"stringValue": "api-service"}}]
+            return Resp({"batches": [{"resource": {"attributes": service}, "scopeSpans": [{"spans": spans}]}]})
         return Resp(self.loki(params))
 
 
@@ -75,6 +83,36 @@ def test_find_traces_keeps_the_slowest_matching_span_across_slices():
     fake = Fake([(a, "fast", T + 5, 20), (a, "slow", T + 50, 900)])
     out = backend(fake)._find_traces("api-service", 0, "any", T, T + 60)
     assert len(out) == 1 and out[0]["duration_ms"] == 900 and out[0]["trace_id"] == a
+
+
+def test_find_traces_finds_the_slowest_span_that_search_left_out():
+    a = tid(10)
+    fake = Fake([(a, "fast", T + 5, 20), (a, "slow", T + 6, 900)], not_in_search=["slow"])
+    b = backend(fake)
+    found = b._search({"start": T, "end": T + 60})
+    assert [sp["spanID"] for sp in found[0]["spanSets"][0]["spans"]] == ["fast"]  # the search lacks "slow"
+    out = b._find_traces("api-service", 0, "any", T, T + 60)
+    assert [(t["trace_id"], t["duration_ms"], t["start_ts"]) for t in out] == [(a, 900, T + 6)]
+
+
+def test_find_traces_fetches_a_window_once():
+    fake = Fake([(tid(n), "s", T + 5, n) for n in (10, 20, 30)])
+    b = backend(fake)
+    assert len(b._find_traces("api-service", 0, "any", T, T + 60)) == 3
+    calls = len(fake.calls)
+    assert len(b._find_traces("api-service", 15, "ok", T, T + 60)) == 2
+    assert b._find_traces("order-service", 0, "any", T, T + 60) == []
+    assert len(fake.calls) == calls
+
+
+def test_find_traces_raises_when_a_trace_fetch_fails():
+    class Broken(Fake):
+        def get(self, url, params=None):
+            if url.endswith("/api/traces/" + tid(20)):
+                return httpx.Response(500, text="boom", request=httpx.Request("GET", url))
+            return super().get(url, params)
+    with pytest.raises(httpx.HTTPStatusError, match="boom"):
+        backend(Broken([(tid(n), "s", T + 5, n) for n in (10, 20)]))._find_traces("api-service", 0, "any", T, T + 60)
 
 
 def test_universe_and_error_search_use_slices():

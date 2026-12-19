@@ -8,6 +8,7 @@ from __future__ import annotations
 import base64
 import json
 import re
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import httpx
@@ -20,6 +21,7 @@ SLICE_S = 30            # every Tempo search runs in slices of this many seconds
 SLICE_MAX = 20_000      # a slice that returns this many traces may be cut off: stop, never go on silently
 LOG_CHUNK_S = 10        # every Loki query covers at most this many seconds
 LOG_LIMIT = 5000        # Loki's limit per query; a chunk that returns this many rows may be cut off
+FETCH_WORKERS = 8       # parallel full-trace fetches in _find_traces
 
 LEVEL_NAMES = {"DEBUG": ["DEBUG"], "INFO": ["INFO"], "WARN": ["WARN", "WARNING"], "ERROR": ["ERROR", "CRITICAL"]}
 
@@ -54,6 +56,7 @@ class LiveBackend(TelemetryBackend):
         self.cutoff_ts = int(alert_ts)
         self._alert = {"ts": int(alert_ts), "text": alert_text, "window_start": int(window_start)}
         self._err_cache: dict[tuple[int, int], set[str]] = {}
+        self._span_cache: dict[tuple[int, int], list[list[dict]]] = {}
 
     def alert(self) -> dict:
         return dict(self._alert)
@@ -150,40 +153,41 @@ class LiveBackend(TelemetryBackend):
         ids = {_hex_id(t["traceID"]).rjust(32, "0") for t in self._search({"start": s, "end": e})}
         return sorted(t for t in ids if in_universe(t, errs))
 
+    def _universe_spans(self, s, e) -> list[list[dict]]:
+        """The full spans of every universe trace in the window, one list per trace. Fetched once per window."""
+        if (s, e) not in self._span_cache:
+            ids = self.universe_trace_ids(s, e)
+            with ThreadPoolExecutor(FETCH_WORKERS) as pool:  # a failed fetch raises here; nothing is cached then
+                self._span_cache[(s, e)] = list(pool.map(self._fetch_spans, ids))
+        return self._span_cache[(s, e)]
+
+    # A Tempo search can return only some spans of a trace, so the values come from the full traces.
+    # The rule is the one in SnapshotBackend._find_traces.
     def _find_traces(self, service, min_duration_ms, status, s, e):
-        cond = [f'resource.service.name = "{service}"', f"duration >= {int(min_duration_ms)}ms"]
-        if status == "error":
-            cond.append("status = error")
-        elif status == "ok":
-            cond.append("status != error")
-        found = self._search({"q": "{ " + " && ".join(cond) + " } | select(name, status)",
-                              "start": s, "end": e, "spss": 100})
-        errs = self._error_trace_ids(s, e)
         out = []
-        for t in found:
-            tid = _hex_id(t["traceID"]).rjust(32, "0")
-            if not in_universe(tid, errs):
-                continue
+        for spans in self._universe_spans(s, e):
             best = None
-            for ss in t.get("spanSets") or [t.get("spanSet") or {}]:
-                for sp in ss.get("spans", []):
-                    start = int(sp["startTimeUnixNano"]) / 1e9
-                    dur = int(sp.get("durationNanos", 0)) / 1e6
-                    st = "error" if _attr(sp.get("attributes"), "status") == "error" else "ok"
-                    if not (s <= start <= e) or dur < min_duration_ms or (status != "any" and st != status):
-                        continue
-                    if best is None or dur > best["duration_ms"]:  # one row per trace: its slowest matching span
-                        best = {"trace_id": tid, "span_name": sp.get("name", ""), "duration_ms": dur,
-                                "status": st, "start_ts": start}
+            for sp in spans:
+                if sp["service"] != service or sp["duration_ms"] < min_duration_ms or not s <= sp["start_ts"] <= e:
+                    continue
+                if status != "any" and sp["status"] != status:
+                    continue
+                if best is None or sp["duration_ms"] > best["duration_ms"]:  # one row per trace: its slowest match
+                    best = {"trace_id": sp["trace_id"], "span_name": sp["name"], "duration_ms": sp["duration_ms"],
+                            "status": sp["status"], "start_ts": sp["start_ts"]}
             if best:
                 out.append(best)
         return out
 
     def _trace_spans(self, trace_id):
         try:
-            data = self._get(f"{self.tempo}/api/traces/{trace_id}", {})
+            return self._fetch_spans(trace_id)
         except httpx.HTTPStatusError:
             return []
+
+    def _fetch_spans(self, trace_id) -> list[dict]:
+        """All spans of one trace. Raises on an HTTP error."""
+        data = self._get(f"{self.tempo}/api/traces/{trace_id}", {})
         out = []
         for batch in data.get("batches", data.get("resourceSpans", [])):
             svc = _attr(batch.get("resource", {}).get("attributes"), "service.name") or "unknown"
