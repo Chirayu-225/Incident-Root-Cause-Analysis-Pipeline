@@ -1,5 +1,7 @@
-# 10 faults x 5 variations = 50 scenarios. v1-v2 are the tuning split (20). v3-v5 are held out
-# for the final score (30). Never tune prompts on the holdout split.
+# 55 scenarios: 10 faults x 5 variations, plus 5 calibration scenarios. v1-v2 and v6 are the tuning split (25).
+# v3-v5 are held out for the final score (30). Never tune prompts on the holdout split.
+# 5 faults have an extra tune-only calibration scenario, v6, at strength 0.4. It was added so the validity thresholds
+# are measured at the weakest strength. It is never used in the holdout.
 #
 # Every variation changes the target service, the strength and the traffic level:
 #   service   the service the fault hits (only where the demo system allows more than one)
@@ -10,7 +12,7 @@
 # Rules (checked by tests/test_scenarios.py):
 #   - every fault has tune and holdout scenarios, and no tune scenario has the same
 #     (fault, service, strength, traffic) as a holdout one;
-#   - each variation differs from v1 in at least two axes. The exception is a fault that has no
+#   - v2-v5 each differ from v1 in at least two axes (v6 only in strength). The exception is a fault that has no
 #     strength setting (bad_config_deploy): it has only two axes, so only 2 of 4 variations can differ in both.
 #   - a bad_config_deploy on api-service never gets noise 0 (a deploy on the same service would be a decoy).
 
@@ -34,6 +36,7 @@ scenarios:
   - {id: slow_db_query_v3, fault: slow_db_query, variation: v3, split: holdout, service: postgres, strength: 0.4, traffic: low, variation_axes: [strength, traffic], noise: [0, 1], fault_s: 240}
   - {id: slow_db_query_v4, fault: slow_db_query, variation: v4, split: holdout, service: postgres, strength: 1.0, traffic: low, variation_axes: [strength, traffic], noise: [1]}
   - {id: slow_db_query_v5, fault: slow_db_query, variation: v5, split: holdout, service: postgres, strength: 0.4, traffic: high, variation_axes: [strength, traffic], noise: [0, 1], warmup_s: 420}
+  - {id: slow_db_query_v6, fault: slow_db_query, variation: v6, split: tune, service: postgres, strength: 0.4, traffic: normal, variation_axes: [strength], noise: [0]}
   # ---- db_pool_exhausted
   - {id: db_pool_exhausted_v1, fault: db_pool_exhausted, variation: v1, split: tune, service: order-service, strength: 0.7, traffic: normal, variation_axes: [], noise: [0]}
   - {id: db_pool_exhausted_v2, fault: db_pool_exhausted, variation: v2, split: tune, service: order-service, strength: 1.0, traffic: high, variation_axes: [strength, traffic], noise: [0, 1]}
@@ -46,18 +49,21 @@ scenarios:
   - {id: memory_leak_v3, fault: memory_leak, variation: v3, split: holdout, service: order-service, strength: 0.4, traffic: low, variation_axes: [strength, traffic], noise: [0, 1], fault_s: 240}
   - {id: memory_leak_v4, fault: memory_leak, variation: v4, split: holdout, service: api-service, strength: 0.4, traffic: normal, variation_axes: [service, strength], noise: [1]}
   - {id: memory_leak_v5, fault: memory_leak, variation: v5, split: holdout, service: api-service, strength: 0.7, traffic: low, variation_axes: [service, traffic], noise: [0, 1], warmup_s: 420}
+  - {id: memory_leak_v6, fault: memory_leak, variation: v6, split: tune, service: order-service, strength: 0.4, traffic: normal, variation_axes: [strength], noise: [0]}
   # ---- queue_backlog
   - {id: queue_backlog_v1, fault: queue_backlog, variation: v1, split: tune, service: worker-service, strength: 0.7, traffic: normal, variation_axes: [], noise: [0]}
   - {id: queue_backlog_v2, fault: queue_backlog, variation: v2, split: tune, service: worker-service, strength: 1.0, traffic: high, variation_axes: [strength, traffic], noise: [0, 1]}
   - {id: queue_backlog_v3, fault: queue_backlog, variation: v3, split: holdout, service: worker-service, strength: 0.4, traffic: low, variation_axes: [strength, traffic], noise: [0, 1], fault_s: 240}
   - {id: queue_backlog_v4, fault: queue_backlog, variation: v4, split: holdout, service: worker-service, strength: 1.0, traffic: low, variation_axes: [strength, traffic], noise: [1]}
   - {id: queue_backlog_v5, fault: queue_backlog, variation: v5, split: holdout, service: worker-service, strength: 0.4, traffic: high, variation_axes: [strength, traffic], noise: [0, 1], warmup_s: 420}
+  - {id: queue_backlog_v6, fault: queue_backlog, variation: v6, split: tune, service: worker-service, strength: 0.4, traffic: normal, variation_axes: [strength], noise: [0]}
   # ---- network_latency
   - {id: network_latency_v1, fault: network_latency, variation: v1, split: tune, service: order-service, strength: 0.7, traffic: normal, variation_axes: [], noise: [0]}
   - {id: network_latency_v2, fault: network_latency, variation: v2, split: tune, service: order-service, strength: 1.0, traffic: high, variation_axes: [strength, traffic], noise: [0, 1]}
   - {id: network_latency_v3, fault: network_latency, variation: v3, split: holdout, service: order-service, strength: 0.4, traffic: low, variation_axes: [strength, traffic], noise: [0, 1], fault_s: 240}
   - {id: network_latency_v4, fault: network_latency, variation: v4, split: holdout, service: order-service, strength: 1.0, traffic: low, variation_axes: [strength, traffic], noise: [1]}
   - {id: network_latency_v5, fault: network_latency, variation: v5, split: holdout, service: order-service, strength: 0.4, traffic: high, variation_axes: [strength, traffic], noise: [0, 1], warmup_s: 420}
+  - {id: network_latency_v6, fault: network_latency, variation: v6, split: tune, service: order-service, strength: 0.4, traffic: normal, variation_axes: [strength], noise: [0]}
   # ---- dependency_failure
   - {id: dependency_failure_v1, fault: dependency_failure, variation: v1, split: tune, service: redis, strength: 0.7, traffic: normal, variation_axes: [], noise: [0]}
   - {id: dependency_failure_v2, fault: dependency_failure, variation: v2, split: tune, service: redis, strength: 1.0, traffic: high, variation_axes: [strength, traffic], noise: [0, 1]}
@@ -76,6 +82,7 @@ scenarios:
   - {id: bad_code_deploy_v3, fault: bad_code_deploy, variation: v3, split: holdout, service: order-service, strength: 0.4, traffic: low, variation_axes: [strength, traffic], noise: [0, 1], fault_s: 240}
   - {id: bad_code_deploy_v4, fault: bad_code_deploy, variation: v4, split: holdout, service: order-service, strength: 1.0, traffic: low, variation_axes: [strength, traffic], noise: [1]}
   - {id: bad_code_deploy_v5, fault: bad_code_deploy, variation: v5, split: holdout, service: order-service, strength: 0.4, traffic: high, variation_axes: [strength, traffic], noise: [0, 1], warmup_s: 420}
+  - {id: bad_code_deploy_v6, fault: bad_code_deploy, variation: v6, split: tune, service: order-service, strength: 0.4, traffic: normal, variation_axes: [strength], noise: [0]}
   # ---- cache_stampede
   - {id: cache_stampede_v1, fault: cache_stampede, variation: v1, split: tune, service: api-service, strength: 0.7, traffic: normal, variation_axes: [], noise: [0]}
   - {id: cache_stampede_v2, fault: cache_stampede, variation: v2, split: tune, service: api-service, strength: 1.0, traffic: high, variation_axes: [strength, traffic], noise: [0, 1]}

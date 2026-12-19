@@ -79,10 +79,18 @@ class _Windows:
 
 
 def _eval_metric(conn, sig, thr, w: _Windows) -> dict:
+    def rows(metric, lo, hi_clause, hi):
+        return dict(conn.execute(
+            f"SELECT ts, value FROM metrics WHERE service = ? AND metric = ? AND ts >= ? AND ts {hi_clause} ? "
+            "AND value IS NOT NULL", (sig["service"], metric, lo, hi)))
+
     def pts(lo, hi_clause, hi):
-        return [v for (v,) in conn.execute(
-            f"SELECT value FROM metrics WHERE service = ? AND metric = ? AND ts >= ? AND ts {hi_clause} ? "
-            "AND value IS NOT NULL ORDER BY ts", (sig["service"], sig["metric"], lo, hi))]
+        found = rows(sig["metric"], lo, hi_clause, hi)
+        if sig["metric"] == "error_rate":
+            # The series does not exist before the first error. Requests without it mean 0 errors;
+            # no requests either is a telemetry gap and adds nothing.
+            found = {**dict.fromkeys(rows("request_rate", lo, hi_clause, hi), 0.0), **found}
+        return [found[t] for t in sorted(found)]
     base, fault = pts(w.base_lo, "<", w.base_hi), pts(w.fault_lo, "<=", w.fault_hi)
     if len(base) < w.min_points or len(fault) < w.min_points:
         return {"passed": False, "note": f"not enough data (baseline {len(base)}, fault {len(fault)} points)"}

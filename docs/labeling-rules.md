@@ -26,15 +26,17 @@ Write these down before any recording. Change them only with a decision record.
 
 ## Variations
 
-Each fault has 5 variations (v1-v2 tune, v3-v5 holdout). A variation sets three axes, listed in
+Each fault has 5 variations (v1-v2 tune, v3-v5 holdout). 5 faults have an extra tune-only calibration scenario, v6, at
+strength 0.4. It was added so the validity thresholds are measured at the weakest strength, and it is never used in the
+holdout. That makes 55 scenarios: 25 tune and 30 holdout. A variation sets three axes, listed in
 `eval/scenarios.yaml` as `variation_axes` (what differs from v1):
 
 - **service:** the service the fault hits, where the demo system allows more than one.
 - **strength:** 0.4, 0.7 or 1.0 of the full failure level. `faults/catalog.yaml` says what it means for each fault.
 - **traffic:** low, normal or high load (12, 20 or 35 requests per second).
 
-Every variation differs from v1 in at least two axes. `bad_config_deploy` has no strength, so two of its
-variations differ in one axis. No tune scenario has the same (fault, service, strength, traffic) as a holdout
+Every variation from v2 to v5 differs from v1 in at least two axes (v6 only in strength). `bad_config_deploy` has no
+strength, so two of its variations differ in one axis. No tune scenario has the same (fault, service, strength, traffic) as a holdout
 one. The truth labels (accepted categories and components) follow the target service. Both are checked by
 `tests/test_scenarios.py`.
 

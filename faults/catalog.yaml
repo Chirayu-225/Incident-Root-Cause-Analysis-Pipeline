@@ -67,7 +67,6 @@ faults:
     # strength = share of slow order lookups. Only the alert threshold is solid; the rest is unmeasured.
       - {id: db_p95, kind: metric, service: postgres, metric: p95_latency_ms, stat: max, compare: ratio, direction: up, threshold: 5, basis: guess, todo: true}
       - {id: api_p95, kind: metric, service: api-service, metric: p95_latency_ms, stat: max, compare: absolute, direction: up, threshold: 50, basis: alert}
-      - {id: slow_log, kind: log, service: order-service, severity: WARN, patterns: ["took"], threshold: 3, basis: guess, todo: true}
     inject:
       - {type: sql, sql: "DROP INDEX IF EXISTS orders_customer_idx"}
       - {type: sql, sql: "CREATE INDEX orders_customer_idx ON orders (customer_id) WHERE customer_id < {kept}"}
@@ -191,7 +190,7 @@ faults:
       signals:
       - {id: api_errors, kind: metric, service: api-service, metric: error_rate, stat: max, compare: absolute, direction: up, threshold: 0.2, basis: alert}
       - {id: api_span_errors, kind: span, service: api-service, measure: error_share, compare: absolute, direction: up, threshold: 0.2, basis: alert}
-      - {id: target_log, kind: log, service: "{service}", severity: ERROR, patterns: ["database error", "unreachable", "could not connect"], threshold: 10, basis: guess, todo: true}
+      - {id: target_log, kind: log, service: "{service}", severity: ERROR, patterns: ["database connection", "name resolution"], threshold: 10, basis: guess, todo: true}
     inject:
       - {type: env, service: "{service}", vars: {"{key}": "{value}"}}
       - {type: ledger, service: "{service}", kind: config, detail: "environment updated: {key}"}

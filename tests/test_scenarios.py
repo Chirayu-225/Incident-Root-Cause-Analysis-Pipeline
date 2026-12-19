@@ -1,4 +1,4 @@
-"""The 50 scenarios: split rules, variation axes and labels. No Docker needed."""
+"""The 55 scenarios: split rules, variation axes and labels. No Docker needed."""
 import json
 import re
 from collections import defaultdict
@@ -15,6 +15,7 @@ CFG = yaml.safe_load((ROOT / "eval" / "scenarios.yaml").read_text(encoding="utf-
 SCENARIOS = CFG["scenarios"]
 FAULTS = catalog()["faults"]
 AXES = ("service", "strength", "traffic")
+CALIBRATION = "v6"  # optional, tune only: measures the validity thresholds at the weakest strength
 
 
 def key(sc):
@@ -30,22 +31,33 @@ def by_fault():
 
 def test_ten_faults_five_variations():
     groups = by_fault()
-    assert set(groups) == set(FAULTS) and len(SCENARIOS) == 50
-    assert len({sc["id"] for sc in SCENARIOS}) == 50
+    assert set(groups) == set(FAULTS) and len(SCENARIOS) == 55
+    assert len({sc["id"] for sc in SCENARIOS}) == 55
     for fault, scs in groups.items():
-        assert [sc["variation"] for sc in scs] == ["v1", "v2", "v3", "v4", "v5"], fault
+        variations = [sc["variation"] for sc in scs]
+        assert variations[:5] == ["v1", "v2", "v3", "v4", "v5"], fault
+        assert variations[5:] in ([], [CALIBRATION]), fault
         assert all(sc["id"] == f"{fault}_{sc['variation']}" for sc in scs)
 
 
 def test_split_rule():
-    assert sum(sc["split"] == "tune" for sc in SCENARIOS) == 20
+    assert sum(sc["split"] == "tune" for sc in SCENARIOS) == 25
     assert sum(sc["split"] == "holdout" for sc in SCENARIOS) == 30
     for fault, scs in by_fault().items():
         tune = {key(sc) for sc in scs if sc["split"] == "tune"}
         holdout = {key(sc) for sc in scs if sc["split"] == "holdout"}
         assert tune and holdout, f"{fault} must be in both splits"
         assert not tune & holdout, f"{fault}: a tune and a holdout scenario share (service, strength, traffic)"
-        assert len(tune) + len(holdout) == 5, f"{fault}: two variations are identical"
+        assert len(tune) + len(holdout) == len(scs), f"{fault}: two variations are identical"
+
+
+def test_calibration_scenarios_are_tune_only_and_unique():
+    for fault, scs in by_fault().items():
+        for sc in scs:
+            if sc["variation"] == CALIBRATION:
+                others = {key(other) for other in scs if other is not sc}
+                assert sc["split"] == "tune", sc["id"]
+                assert key(sc) not in others, f"{sc['id']} repeats another scenario of {fault}"
 
 
 def test_variation_axes_are_correct_and_at_least_two():
@@ -56,7 +68,7 @@ def test_variation_axes_are_correct_and_at_least_two():
         for sc in scs[1:]:
             diff = [a for a in AXES if sc[a] != base[a]]
             assert sc["variation_axes"] == diff, sc["id"]
-            if sc["variation"] not in exceptions.get(fault, []):
+            if sc["variation"] != CALIBRATION and sc["variation"] not in exceptions.get(fault, []):
                 assert len(diff) >= 2, f"{sc['id']} differs from v1 in only {diff}"
     for fault, variations in exceptions.items():  # only a fault with no strength setting may use this
         assert not FAULTS[fault].get("strengths"), fault

@@ -1,5 +1,6 @@
 """The validity rule on small fake snapshots. No Docker, no network."""
 import ast
+import sqlite3
 import subprocess
 import sys
 
@@ -58,6 +59,38 @@ def test_span_signal_can_make_a_scenario_valid(make_snapshot):
     v = check_snapshot(make_snapshot("spans", kind="spans"))
     assert v.valid and v.measured["api_span_p95"]["passed"]
     assert not check_snapshot(make_snapshot("spans_flat", kind="spans", symptom=False)).valid
+
+
+def add_rates(path, *, requests, fault_errors=0.5):
+    """Add order-service request_rate (optional) and an error_rate that only exists in the fault window."""
+    conn = sqlite3.connect(path)
+    insert = "INSERT INTO metrics (ts, service, metric, value) VALUES (?, 'order-service', ?, ?)"
+    t0 = 1_765_000_000 // 15 * 15
+    fault_at = t0 + 600  # the same times as make_snapshot
+    for t in range(t0, fault_at + 181, 15):
+        if requests:
+            conn.execute(insert, (t, "request_rate", 20))
+        if fault_errors is not None and t >= fault_at + 60:
+            conn.execute(insert, (t, "error_rate", fault_errors))
+    conn.commit()
+    conn.close()
+    return path
+
+
+def test_missing_error_rate_counts_as_zero_when_there_are_requests(make_snapshot):
+    m = check_snapshot(add_rates(make_snapshot("errors", kind="logs"), requests=True)).measured["order_errors"]
+    assert m["passed"] and m["baseline"] == 0 and m["observed"] == 0.5
+
+
+def test_no_errors_at_all_is_zero_and_does_not_pass(make_snapshot):
+    path = add_rates(make_snapshot("no_errors", kind="logs"), requests=True, fault_errors=None)
+    m = check_snapshot(path).measured["order_errors"]
+    assert not m["passed"] and m["baseline"] == 0 and m["observed"] == 0
+
+
+def test_telemetry_gap_is_still_not_enough_data(make_snapshot):
+    m = check_snapshot(add_rates(make_snapshot("gap", kind="logs"), requests=False)).measured["order_errors"]
+    assert not m["passed"] and "not enough data" in m["note"]
 
 
 def test_command_line_exit_code_and_lines(make_snapshot, capsys):

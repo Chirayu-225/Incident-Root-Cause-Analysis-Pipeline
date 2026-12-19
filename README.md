@@ -16,7 +16,9 @@ Phase 2: test the AI (no Docker, runs on saved files)
   Snapshot file --> AI agent (read-only tools) --> Report --> Score vs the real cause
 ```
 
-- 10 fault types x 5 variations = 50 scenarios. 20 for tuning, 30 held out.
+- 55 scenarios: 10 fault types x 5 variations, plus 5 calibration scenarios. 25 for tuning, 30 held out.
+  5 faults have an extra tune-only calibration scenario (v6) at strength 0.4, added so the validity thresholds are
+  measured at the weakest strength. It is never used in the holdout.
   Variations differ in target service, fault strength and traffic level (see `docs/labeling-rules.md`).
 - Three methods are compared: fixed rules, an LLM without tools, and the agent with tools.
 - Evidence in each report is checked by code, not by reading it.
@@ -57,7 +59,7 @@ The 4 sample snapshots test the code only. They are synthetic and never count to
 | `telemetry/` | OpenTelemetry Collector, Prometheus rules, Loki, Tempo, Grafana |
 | `faults/` | Fault catalog and injector |
 | `recorder/` | Scenario runner and snapshot exporter |
-| `eval/scenarios.yaml` | The 50 scenarios and the tune/holdout split |
+| `eval/scenarios.yaml` | The 55 scenarios and the tune/holdout split |
 | `docs/` | Design, labeling rules, decision records, roadmap |
 
 ## Stack
@@ -67,10 +69,10 @@ Python, FastAPI, Postgres, Redis, Docker Compose, k6, Toxiproxy, OpenTelemetry, 
 ## Limits
 
 - The demo system is small. Real systems have more services and more noise.
-- 50 scenarios give wide confidence intervals. The tables show them.
+- 55 scenarios give wide confidence intervals. The tables show them.
 - Free LLM models change over time. Every score names the model that made it.
 - A recorded scenario counts only if it is valid: its alert fired and the fault is visible in at least one
   signal (`docs/validity-rule.md`). Invalid scenarios are not scored. The report lists each one with the
-  reason and gives the count, so the number of scored scenarios can be below 50.
+  reason and gives the count, so the number of scored scenarios can be below 55.
 - The holdout differs from tune in fault strength and traffic level (and in the target service for some
   faults), so a good tune score does not guarantee the same score on the holdout.
