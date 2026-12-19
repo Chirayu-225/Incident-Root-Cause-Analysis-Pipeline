@@ -48,13 +48,13 @@ def test_parity():
         ("list_deploy_events", {"start": s, "end": e}),
         ("get_service_map", {}),
     ]
-    diffs = []
+    diffs, first = [], []  # `first`: trace-count summaries, shown before the per-field lines
     for tool, args in calls:
         want, got = getattr(snap, tool)(**args), getattr(live, tool)(**args)
         found = [f"{tool} {args}: {d}" for d in same(want, got)]
         if found and tool == "find_traces":  # diagnostics: which traces are only on one side
             a_ids, b_ids = {t["trace_id"] for t in want["traces"]}, {t["trace_id"] for t in got["traces"]}
-            found.append(f"{tool} {args}: count snapshot {want['count']}, live {got['count']}; "
+            first.append(f"{tool} {args}: count snapshot {want['count']}, live {got['count']}; "
                          f"only in snapshot {sorted(a_ids - b_ids)[:3]}; only in live {sorted(b_ids - a_ids)[:3]}")
         diffs += found
-    assert not diffs, "\n".join(diffs[:30])
+    assert not diffs, "\n".join((first + diffs)[:60])
