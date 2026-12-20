@@ -217,6 +217,20 @@ def test_cap_counts_retries(cfg, monkeypatch):
         ask(LLMClient(cfg, request_cap=2), 0)
 
 
+# ---------- provider failure or model failure ----------
+@pytest.mark.parametrize("reply, status, scored", [
+    (Resp(503), "provider_failed", 0),  # the API failed: not the model's answer
+    (ok("not json"), "error", 1),       # the model failed to follow the format twice: scored as wrong
+])
+def test_only_a_provider_failure_leaves_the_accuracy(snaps, tmp_path, cfg, monkeypatch, reply, status, scored):
+    replies(monkeypatch, default=reply)
+    use_client(monkeypatch, cfg)
+    rows = run("agent", snaps, "all", 1, tmp_path / "out", no_fallback=True)
+    text = summarize(rows)
+    assert rows[0]["status"] == status and f"Scenarios: {scored} scored" in text
+    assert ("The provider failed" in text) is (scored == 0)
+
+
 # ---------- the model that answered ----------
 @pytest.mark.parametrize("answered, status, mismatch", [
     ("ma", "ok", False), ("models/ma", "ok", False), ("other-model", "model_mismatch", True)])

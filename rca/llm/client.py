@@ -14,7 +14,8 @@
 - Every HTTP attempt is recorded in `LLMClient.trace` (messages sent, raw reply, tokens, status, waits) so a run
   can be inspected afterwards (rca/eval/trace.py). Recording changes no behaviour.
 - `no_fallback=True` (or the env var RCA_NO_FALLBACK=1) uses the primary provider only: a failure ends the call
-  with an LLMError and sets `provider_failed`; the fallback is never tried.
+  with an LLMError and sets `provider_failed`; the fallback is never tried. Two invalid replies in a row are the
+  model's failure: they do not set `provider_failed`, so the run is still scored.
 """
 from __future__ import annotations
 
@@ -35,6 +36,10 @@ from rca.llm.limits import DailyUsage, Pacer
 
 class LLMError(RuntimeError):
     pass
+
+
+class InvalidOutput(LLMError):
+    """The model answered, but not in the required format. This is the model's failure, not the provider's."""
 
 
 class ScenarioTimeout(RuntimeError):
@@ -219,7 +224,7 @@ class LLMClient:
     # ---------- calls ----------
     def complete(self, messages: list[dict], model_cls: type[BaseModel]) -> tuple[BaseModel, dict]:
         self._remaining()
-        errors = []
+        errors, invalid = [], False
         for i, p in enumerate(self.providers):
             key = os.environ.get(p["api_key_env"], "")
             if not key and not self.offline:
@@ -229,6 +234,7 @@ class LLMClient:
             try:
                 obj, meta = self._complete_with(p, key, messages, model_cls)
             except LLMError as e:
+                invalid = invalid or isinstance(e, InvalidOutput)
                 errors.append(f"{p['provider']}: {e}")
                 self._warn_fallback(p, str(e), i)
                 continue
@@ -238,7 +244,7 @@ class LLMClient:
             log(f"call ok: {meta['provider']}:{meta['model']} cached={meta['cached']} tokens={tokens}")
             return obj, meta
         why = "; ".join(errors) or "no provider configured"
-        if self.no_fallback:
+        if self.no_fallback and not invalid:
             self.provider_failed = why
         raise LLMError(why)
 
@@ -269,7 +275,7 @@ class LLMClient:
                     {"role": "user", "content": f"That reply is invalid: {str(e)[:600]}\n"
                                                 f"Reply again with one valid JSON object."},
                 ]
-        raise LLMError("invalid output twice")
+        raise InvalidOutput("invalid output twice")
 
     @staticmethod
     def _entry(p: dict, msgs: list[dict], **kw) -> dict:

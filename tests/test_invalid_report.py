@@ -69,3 +69,16 @@ def test_runner_skips_invalid_snapshots_and_keeps_them_in_the_file(make_snapshot
     assert bad["report"] is None and bad["steps"] == 0 and "no alert" in bad["invalid_reasons"][0]
     text = summarize(rows)
     assert "Invalid scenarios: 2" in text and "| rules | 1 |" in text
+
+
+def test_provider_failures_and_request_caps_are_listed_but_not_scored():
+    rows = [row("a"), row("b", correct=False), row("c", "provider_failed", False), row("d", "budget_stop", False)]
+    text = summarize(rows)
+    assert "The provider failed (provider_failed, not scored): 1 run(s): c" in text
+    assert "Stopped at a request cap (budget_stop, not scored): 1 run(s): d" in text
+    assert "| rules | 2 | 50% " in text and "Scenarios: 2 scored" in text
+    assert "| queue_backlog | 1/2 |" in text
+
+
+def test_report_without_provider_failures_does_not_mention_them():
+    assert "provider_failed" not in summarize([row("a")])
