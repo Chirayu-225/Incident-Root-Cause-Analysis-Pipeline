@@ -6,7 +6,7 @@ from rca.agent.schema import Action
 from rca.agent.tools import ToolRegistry
 from rca.backends.base import TelemetryBackend
 from rca.config import settings
-from rca.llm.client import LLMError, ScenarioTimeout, Usage
+from rca.llm.client import BudgetStop, LLMError, ScenarioTimeout, Usage
 
 
 def run_agent(backend: TelemetryBackend, llm, max_steps: int | None = None, defense: bool = True,
@@ -29,6 +29,9 @@ def run_agent(backend: TelemetryBackend, llm, max_steps: int | None = None, defe
             action, meta = llm.complete(messages, Action)
         except ScenarioTimeout as e:
             error, status = f"timeout: {e}", "timeout"
+            break
+        except BudgetStop as e:
+            error, status = str(e), "budget_stop"
             break
         except LLMError as e:
             error = str(e)

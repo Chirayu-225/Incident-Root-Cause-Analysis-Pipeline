@@ -1,0 +1,273 @@
+"""Pacing, the daily guard, request caps and model_mismatch. The clock and all replies are fake."""
+import json
+from datetime import datetime
+
+import httpx
+import pytest
+
+import rca.eval.runner as runner
+from rca.agent.schema import Action
+from rca.config import settings
+from rca.eval.report import summarize
+from rca.eval.runner import run
+from rca.llm.client import BudgetStop, LLMClient, LLMError
+from rca.llm.limits import PACIFIC, DailyUsage, Pacer
+
+CALL = json.dumps({"action": "call_tool", "tool": "get_service_map", "args": {}})
+FINAL = json.dumps({"action": "final", "report": {
+    "root_cause_category": "queue_backlog", "component": "worker-service",
+    "evidence": [{"call_id": "call_1", "field": "edges", "op": "contains", "value": "worker"}],
+    "confidence": 0.5, "suggested_action": "Scale the worker."}})
+NOON = datetime(2026, 1, 15, 12, 0, tzinfo=PACIFIC).timestamp()
+
+
+class Clock:
+    def __init__(self):
+        self.now, self.slept = NOON, []
+
+    def time(self):
+        return self.now
+
+    def sleep(self, s):
+        self.slept.append(s)
+        self.now += s
+
+
+class Resp:
+    def __init__(self, status, body=None, headers=None):
+        self.status_code, self._body, self.headers = status, body or {}, headers or {}
+        self.text = json.dumps(self._body)
+
+    def json(self):
+        return self._body
+
+
+def ok(text=CALL, prompt=10, model="ma"):
+    return Resp(200, {"model": model, "choices": [{"message": {"content": text}, "finish_reason": "stop"}],
+                      "usage": {"prompt_tokens": prompt, "completion_tokens": 5}})
+
+
+@pytest.fixture
+def clock(monkeypatch):
+    c = Clock()
+    monkeypatch.setattr("time.time", c.time)
+    monkeypatch.setattr("time.sleep", c.sleep)
+    return c
+
+
+@pytest.fixture
+def cfg(tmp_path, monkeypatch, clock):
+    monkeypatch.setenv("KEY_A", "x")
+    monkeypatch.setenv("KEY_B", "x")
+    models = {"ma": {"rpm": 100, "tpm": 1_000_000, "rpd": 100}, "ma2": {"rpm": 5, "tpm": 1000, "rpd": 20}}
+    return {"primary": {"provider": "pa", "model": "ma"},
+            "providers": {"pa": {"base_url": "http://a", "api_key_env": "KEY_A", "models": models},
+                          "pb": {"base_url": "http://b", "api_key_env": "KEY_B",
+                                 "models": {"mb": {"rpm": 10, "tpm": 1000, "rpd": 50}}}},
+            "cache_dir": str(tmp_path / "cache" / "llm"), "usage_file": str(tmp_path / "cache" / "usage.json"),
+            "min_interval_s": 0}
+
+
+@pytest.fixture
+def snaps(make_snapshot, tmp_path):
+    folder = tmp_path / "snaps"
+    folder.mkdir()
+    make_snapshot("good").replace(folder / "good.db")
+    return folder
+
+
+def use_client(monkeypatch, cfg):
+    made = []
+
+    def build(**kw):
+        made.append(LLMClient(cfg, **kw))
+        return made[-1]
+    monkeypatch.setattr(runner, "load_env", lambda: None)  # never read the real .env in a test
+    monkeypatch.setattr(runner, "LLMClient", build)
+    return made
+
+
+def replies(monkeypatch, *items, default=None):
+    """Answer with the items in order, then with `default`. Returns the list of (url, payload) requests."""
+    queue, seen = list(items), []
+
+    def post(url, json=None, **kw):
+        seen.append((url, json))
+        return queue.pop(0) if queue else default
+    monkeypatch.setattr(httpx, "post", post)
+    return seen
+
+
+def ask(client, n):
+    return client.complete([{"role": "user", "content": f"question {n}"}], Action)
+
+
+# ---------- pacing ----------
+def test_rpm_margin_holds_the_next_request(cfg, clock, monkeypatch):
+    replies(monkeypatch, default=ok())
+    c = LLMClient(cfg, provider="pa", model="ma2")  # rpm 5, 20% margin: 4 per minute
+    for n in range(4):
+        ask(c, n)
+    assert clock.slept == []
+    ask(c, 4)
+    assert clock.slept == [60.0] and c.trace[-1]["interval_wait_s"] == 60.0
+
+
+def test_tpm_margin_uses_the_real_tokens_from_the_reply(cfg, clock, monkeypatch):
+    replies(monkeypatch, ok(prompt=790), default=ok(prompt=10))
+    c = LLMClient(cfg, provider="pa", model="ma2")  # tpm 1000, 20% margin: 800 per minute
+    ask(c, 0)  # estimated at a few tokens, really 790
+    assert c.trace[0]["estimated_tokens"] < 10 and clock.slept == []
+    clock.now += 20
+    ask(c, 1)
+    assert clock.slept == [40.0]  # the first request leaves the window 60 s after it was sent
+
+
+def test_pacer_estimate_learns_the_ratio():
+    p = Pacer(10, 1000)
+    msgs = [{"role": "user", "content": "x" * 100}]
+    assert p.estimate(msgs) == 40
+    p.correct(p.sent(40), msgs, 25)
+    assert p.estimate(msgs) == 25
+
+
+def test_pacer_frees_only_as_many_requests_as_needed(clock):
+    p = Pacer(100, 1000)
+    p.sent(500)
+    clock.now += 10
+    p.sent(300)
+    assert p.wait_needed(400) == 50.0  # the first one leaving is enough
+    assert p.wait_needed(600) == 60.0  # this one needs both to leave
+
+
+def test_an_oversized_request_waits_for_an_empty_window(clock):
+    p = Pacer(100, 1000)
+    assert p.wait_needed(5000) == 0
+    p.sent(10)
+    assert p.wait_needed(5000) == 60.0
+
+
+@pytest.mark.parametrize("response, expected", [
+    (Resp(429, headers={"retry-after": "7"}), 7.0),
+    (Resp(429, {"error": {"details": [{"retryDelay": "13.5s"}]}}), 13.5),  # Gemini puts it in the body
+    (Resp(429), 2),
+])
+def test_429_waits_as_long_as_the_reply_asks(cfg, clock, monkeypatch, response, expected):
+    replies(monkeypatch, response, ok())
+    c = LLMClient(cfg)
+    ask(c, 0)
+    assert clock.slept == [expected] and [e["status"] for e in c.trace] == [429, 200]
+
+
+# ---------- the daily count and guard ----------
+def test_daily_count_resets_at_midnight_pacific(tmp_path, clock):
+    d = DailyUsage(tmp_path / "usage.json")
+    clock.now = datetime(2026, 1, 15, 23, 59, tzinfo=PACIFIC).timestamp()
+    d.add("pa:ma")
+    d.add("pa:ma")
+    assert d.count("pa:ma") == 2 and d.count("pa:other") == 0
+    clock.now += 120
+    assert d.count("pa:ma") == 0
+    assert json.loads((tmp_path / "usage.json").read_text()) == {"2026-01-15": {"pa:ma": 2}}
+
+
+def test_every_attempt_is_counted_and_survives_a_new_client(cfg, monkeypatch):
+    replies(monkeypatch, Resp(429), ok())
+    ask(LLMClient(cfg), 0)
+    c = LLMClient(cfg)
+    assert c.daily_left() == 98
+    ask(c, 0)  # answered from the disk cache: not a request
+    assert c.daily_left() == 98 and c.trace[0]["cached"]
+
+
+@pytest.mark.parametrize("used, runs_done", [(85, 1), (86, 0)])
+def test_daily_guard_stops_before_a_scenario(snaps, tmp_path, cfg, monkeypatch, capsys, used, runs_done):
+    seen = replies(monkeypatch, ok(CALL), default=ok(FINAL))
+    for _ in range(used):
+        DailyUsage(tmp_path / "cache" / "usage.json").add("pa:ma")
+    use_client(monkeypatch, cfg)
+    rows = run("agent", snaps, "all", 2, tmp_path / "out")
+    left = {85: 13, 86: 14}[used]  # 15 left: one run of 2 requests starts; 14 left: none does
+    assert len(rows) == runs_done and len(seen) == 2 * runs_done
+    assert f"daily budget left: {left}\n" in capsys.readouterr().out
+
+
+# ---------- request caps ----------
+def test_run_cap_gives_budget_stop_and_is_not_scored(snaps, tmp_path, cfg, monkeypatch):
+    seen = replies(monkeypatch, default=ok(CALL))
+    made = use_client(monkeypatch, cfg)
+    cfg["cache_dir"] = str(tmp_path / "c2")
+    rows = run("agent", snaps, "all", 1, tmp_path / "out", request_cap=3)
+    assert rows[0]["status"] == "budget_stop" and rows[0]["requests"] == len(seen) == 3
+    assert made[0].provider_failed is None and rows[0]["steps"] == 3
+    text = summarize(rows)
+    assert "budget_stop, not scored): 1 run(s): good" in text and "Scenarios: 0 scored" in text
+
+
+def test_total_cap_stops_the_next_run(snaps, tmp_path, cfg, monkeypatch, capsys):
+    replies(monkeypatch, ok(CALL), default=ok(FINAL))
+    use_client(monkeypatch, cfg)
+    rows = run("agent", snaps, "all", 3, tmp_path / "out", total_cap=2)
+    assert [r["status"] for r in rows] == ["ok"] and "request cap reached (2 in total)" in capsys.readouterr().out
+
+
+def test_cap_counts_retries(cfg, monkeypatch):
+    replies(monkeypatch, default=Resp(503))
+    with pytest.raises(BudgetStop):
+        ask(LLMClient(cfg, request_cap=2), 0)
+
+
+# ---------- the model that answered ----------
+@pytest.mark.parametrize("answered, status, mismatch", [
+    ("ma", "ok", False), ("models/ma", "ok", False), ("other-model", "model_mismatch", True)])
+def test_result_and_trace_record_both_models(snaps, tmp_path, cfg, monkeypatch, answered, status, mismatch):
+    replies(monkeypatch, ok(CALL, model=answered), ok(FINAL, model=answered))
+    use_client(monkeypatch, cfg)
+    r = run("agent", snaps, "all", 1, tmp_path / "out")[0]
+    name = answered.removeprefix("models/")
+    assert r["status"] == status and r["model_mismatch"] is mismatch
+    assert r["configured_providers"] == ["pa:ma"] and r["answered_models"] == [name]
+    t = json.loads((tmp_path / "out" / "traces" / "agent" / "good.json").read_text(encoding="utf-8"))
+    assert [(e["model"], e["answered_model"]) for e in t["requests"]] == [("ma", name)] * 2
+    assert t["final"]["model_mismatch"] is mismatch and t["final"]["answered_models"] == [name]
+    assert ("WARNING model_mismatch" in summarize([r])) is mismatch
+
+
+def test_the_answering_model_is_kept_in_the_disk_cache(cfg, monkeypatch):
+    replies(monkeypatch, ok(model="other-model"))
+    ask(LLMClient(cfg), 0)
+    c = LLMClient(cfg)
+    _, meta = ask(c, 0)
+    assert meta["cached"] and meta["answered_model"] == c.trace[0]["answered_model"] == "other-model"
+
+
+# ---------- choosing a model ----------
+def test_provider_and_model_options(cfg):
+    assert LLMClient(cfg).providers[0]["model"] == "ma"
+    p = LLMClient(cfg, provider="pb").providers[0]
+    assert (p["model"], p["base_url"], p["rpd"]) == ("mb", "http://b", 50)
+    assert LLMClient(cfg, model="ma2").providers[0]["provider"] == "pa"
+    for bad in ({"provider": "pa"}, {"model": "nope"}, {"provider": "pb", "model": "ma"}):
+        with pytest.raises(SystemExit):
+            LLMClient(cfg, **bad)
+
+
+def test_no_fallback_with_a_chosen_model_never_switches(cfg, monkeypatch):
+    cfg["fallback"] = {"provider": "pa", "model": "ma"}
+    seen = replies(monkeypatch, default=Resp(400, {"error": "bad"}))
+    c = LLMClient(cfg, provider="pb", no_fallback=True)
+    with pytest.raises(LLMError):
+        ask(c, 0)
+    assert {u for u, _ in seen} == {"http://b/chat/completions"} and "HTTP 400" in c.provider_failed
+
+
+def test_real_settings_have_limits_and_no_fallback(tmp_path):
+    cfg = {**settings()["llm"], "cache_dir": str(tmp_path)}
+    limits = {(p, m): (d["rpm"], d["tpm"], d["rpd"]) for p, v in cfg["providers"].items()
+              for m, d in v["models"].items()}
+    assert limits == {("groq", "openai/gpt-oss-120b"): (10, 8000, 100),
+                      ("gemini", "gemma-4-31b-it"): (30, 16000, 14400),
+                      ("gemini", "gemini-3.5-flash-lite"): (15, 250000, 500)}
+    c = LLMClient(cfg, no_fallback=False)
+    assert len(c.providers) == 1 and c.providers[0]["reasoning_effort"] == "medium"
+    assert c.pacers["groq:openai/gpt-oss-120b"].max_tokens == 6400

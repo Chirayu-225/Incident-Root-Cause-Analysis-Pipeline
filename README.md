@@ -52,7 +52,7 @@ The 4 sample snapshots test the code only. They are synthetic and never count to
 |---|---|
 | `rca/backends/` | `TelemetryBackend` interface, `SnapshotBackend` (SQLite), `LiveBackend` (Prometheus, Loki, Tempo) |
 | `rca/agent/` | Tools with call IDs, prompts, report schema, the tool loop |
-| `rca/llm/` | Groq client with Gemini fallback, disk cache, retries |
+| `rca/llm/` | Client for Groq and Gemini models: pacing, daily count, disk cache, retries |
 | `rca/eval/` | Baselines, evidence checker, scoring, runner, summary tables |
 | `rca/leakcheck.py` | Fails if a snapshot contains fault names |
 | `demo-system/` | api-service, order-service, worker-service, seed SQL |

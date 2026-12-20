@@ -10,7 +10,7 @@ from rca.agent.schema import Action, Report
 from rca.agent.tools import ToolRegistry
 from rca.backends.base import TelemetryBackend
 from rca.config import settings
-from rca.llm.client import LLMError, ScenarioTimeout, Usage
+from rca.llm.client import BudgetStop, LLMError, ScenarioTimeout, Usage
 
 
 def _mean(vals):
@@ -133,6 +133,8 @@ def llm_notools_baseline(backend: TelemetryBackend, llm, defense: bool = True) -
             usage.add(meta)
     except ScenarioTimeout as e:
         return _result(None, reg, f"timeout: {e}", usage.as_dict(), "timeout")
+    except BudgetStop as e:
+        return _result(None, reg, str(e), usage.as_dict(), "budget_stop")
     except LLMError as e:
         return _result(None, reg, str(e), usage.as_dict())
     return _result(action.report, reg, None if action.report else "no report", usage.as_dict())

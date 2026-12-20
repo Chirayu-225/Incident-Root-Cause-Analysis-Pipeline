@@ -30,7 +30,8 @@ def summarize(rows: list[dict]) -> str:
     cover, are not scored, but they are listed with their reasons."""
     invalid = [r for r in rows if r.get("status") == "invalid"]
     not_covered = [r for r in rows if r.get("status") == "not_covered"]
-    rows = [r for r in rows if r.get("status") not in ("invalid", "not_covered")]
+    stopped = [r for r in rows if r.get("status") == "budget_stop"]  # a request cap, not an answer
+    rows = [r for r in rows if r.get("status") not in ("invalid", "not_covered", "budget_stop")]
     by_method: dict[str, list[dict]] = defaultdict(list)
     for r in rows:
         by_method[r["method"]].append(r)
@@ -65,6 +66,13 @@ def summarize(rows: list[dict]) -> str:
     models = sorted({m for r in rows for m in r["usage"].get("models", [])})
     if models:
         out += ["", "Models: " + ", ".join(models)]
+    mismatched = [r for r in rows if r.get("model_mismatch")]
+    if mismatched:
+        names = ", ".join(f"{r['scenario']} ({'/'.join(r['answered_models'])})" for r in mismatched)
+        out += ["", f"WARNING model_mismatch, another model answered: {len(mismatched)} run(s): {names}"]
+    if stopped:
+        out += ["", f"Stopped at a request cap (budget_stop, not scored): {len(stopped)} run(s): "
+                    + ", ".join(r["scenario"] for r in stopped)]
 
     bad = {r["scenario"]: r for r in invalid}  # one entry per scenario, even if several methods listed it
     uncovered = {r["scenario"]: r for r in not_covered}

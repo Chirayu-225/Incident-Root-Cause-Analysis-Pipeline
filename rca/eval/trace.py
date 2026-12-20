@@ -2,8 +2,9 @@
 
 results/traces/<method>/<scenario_id>.json (run 0; later runs: <scenario_id>.run<i>.json) holds, for every HTTP
 request the LLM client made: the messages sent, the raw reply, the parsed reply, the tool name and arguments, the
-tool result exactly as it was sent back to the model, the prompt / completion / cached tokens, the provider and
-model, the seconds waited and the HTTP status. It also holds the final answer and the run status.
+tool result exactly as it was sent back to the model, the prompt / completion / cached tokens, the provider, the
+configured model and the model that answered, the seconds waited and the HTTP status. It also holds
+the final answer and the run status.
 
 Nothing here changes how a run behaves. results/ is ignored by git.
 """
@@ -30,6 +31,8 @@ def build_trace(row: dict, requests: list[dict], calls: list[dict], truth: dict 
     for n, r in enumerate(requests, 1):
         parsed = r.get("parsed") or {}
         e = {"request": n, "step": tools_done + 1, "provider": r["provider"], "model": r["model"],
+             "answered_model": r["answered_model"], "finish_reason": r["finish_reason"],
+             "estimated_tokens": r["estimated_tokens"],
              "http_status": r["status"], "answered_from_disk_cache": r["cached"],
              "prompt_tokens": r["prompt_tokens"], "completion_tokens": r["completion_tokens"],
              "cached_tokens": r["cached_tokens"], "waited_s": r["waited_s"], "interval_wait_s": r["interval_wait_s"],
@@ -49,7 +52,9 @@ def build_trace(row: dict, requests: list[dict], calls: list[dict], truth: dict 
             "final": {"status": row["status"], "error": row["error"], "report": row["report"],
                       "category_correct": row["category_correct"], "component_correct": row["component_correct"],
                       "evidence_validity": row["evidence_validity"], "tool_calls": row["steps"],
-                      "models": row.get("models", []), "fallback_used": row.get("fallback_used", False)},
+                      "models": row.get("models", []), "answered_models": row.get("answered_models", []),
+                      "model_mismatch": row.get("model_mismatch", False),
+                      "fallback_used": row.get("fallback_used", False)},
             "requests": out, "tool_calls_raw": calls}
 
 
