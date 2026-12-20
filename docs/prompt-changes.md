@@ -97,3 +97,52 @@ files (all except `bad_config_deploy_v2`).
   the right component; 11 new requests, all HTTP 200. The 4 replies that attempt 1 had already received were replayed from the disk
   cache, so attempt 2 continues attempt 1 from where the provider failed.
 - No other scenario was run more than once; the numbers are small and not a measure of the prompt's effect.
+
+
+## Round 2
+
+- **Date:** 2026-12-20
+- **Model:** gemini-3.5-flash-lite (`gemini`, no fallback), temperature 0
+- **Git hash:** de443de (the Round 2 prompt commit; the run used exactly this code)
+- **File:** `rca/agent/prompts.py`, constant `DEPLOY_TIMING_RULE`: the sentence below is appended to the Round 1
+  paragraph. Nothing else changed.
+- **Command:** same as Round 0, with `--out results/round2`.
+
+**Text added:**
+
+> Before you use such an event, write three numbers in your thought: the time the symptom started, the time of the
+> event, and the gap in seconds. If the gap is more than about a minute, do not use the event as evidence.
+
+**Reason:** Round 1: 2 of 5 bad_code_deploy-on-api-service answers fixed with the timing comparison written in the
+thought. memory_leak_v2 and network_latency_v1 never compared the times; network_latency_v6 compared them (about 3 min)
+and ignored the rule.
+
+**Results.** Each cause cell is the answer, then whether it was correct. The Round 1 column for `slow_db_query_v6` is
+its attempt 2 (attempt 1 was `provider_failed`). The Change column compares Round 2 with Round 1.
+
+| Scenario | Truth | Round 0 cause | Round 0 component | Round 1 cause | Round 1 component | Round 2 cause | Round 2 component | Requests | Seconds | Status | Change |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| bad_code_deploy_v1 | bad_code_deploy | bad_code_deploy (yes) | yes | bad_code_deploy (yes) | yes | bad_code_deploy (yes) | yes | 5 | 11.53 | ok |  |
+| bad_code_deploy_v2 | bad_code_deploy | bad_code_deploy (yes) | yes | bad_code_deploy (yes) | yes | bad_code_deploy (yes) | yes | 5 | 12.62 | ok |  |
+| bad_code_deploy_v6 | bad_code_deploy | bad_code_deploy (yes) | yes | bad_code_deploy (yes) | yes | bad_code_deploy (yes) | yes | 8 | 53.06 | ok |  |
+| bad_config_deploy_v1 | bad_config_deploy | slow_db_query (no) | yes | slow_db_query (no) | yes | db_pool_exhausted (no) | yes | 11 | 56.92 | ok | **changed vs Round 1: answer slow_db_query -> db_pool_exhausted, still wrong** |
+| bad_config_deploy_v2 | bad_config_deploy | bad_config_deploy (yes) | yes | bad_config_deploy (yes) | yes | bad_config_deploy (yes) | yes | 4 | 12.61 | ok |  |
+| memory_leak_v1 | memory_leak | memory_leak (yes) | yes | memory_leak (yes) | yes | memory_leak (yes) | yes | 9 | 51.33 | ok |  |
+| memory_leak_v2 | memory_leak | bad_code_deploy (no) | yes | bad_code_deploy (no) | yes | memory_leak (yes) | yes | 8 | 47.84 | ok | **changed vs Round 1: cause no -> yes** |
+| memory_leak_v6 | memory_leak | memory_leak (yes) | yes | memory_leak (yes) | yes | memory_leak (yes) | yes | 9 | 29.16 | ok |  |
+| network_latency_v1 | network_latency | bad_code_deploy (no) | no | bad_code_deploy (no) | no | bad_code_deploy (no) | no | 13 | 61.6 | ok |  |
+| network_latency_v2 | network_latency | bad_code_deploy (no) | no | network_latency (yes) | no | bad_code_deploy (no) | no | 13 | 82.98 | ok | **changed vs Round 1: cause yes -> no** |
+| network_latency_v6 | network_latency | bad_code_deploy (no) | no | bad_code_deploy (no) | no | bad_code_deploy (no) | no | 16 | 73.41 | ok |  |
+| queue_backlog_v1 | queue_backlog | queue_backlog (yes) | yes | queue_backlog (yes) | yes | queue_backlog (yes) | yes | 12 | 61.35 | ok |  |
+| queue_backlog_v2 | queue_backlog | none (no) | no | queue_backlog (yes) | yes | queue_backlog (yes) | yes | 14 | 65.05 | ok |  |
+| queue_backlog_v6 | queue_backlog | queue_backlog (yes) | yes | queue_backlog (yes) | yes | queue_backlog (yes) | yes | 11 | 59.4 | ok |  |
+| slow_db_query_v1 | slow_db_query | slow_db_query (yes) | yes | slow_db_query (yes) | yes | slow_db_query (yes) | yes | 13 | 62.66 | ok |  |
+| slow_db_query_v2 | slow_db_query | bad_code_deploy (no) | no | slow_db_query (yes) | yes | slow_db_query (yes) | yes | 14 | 80.97 | ok |  |
+| slow_db_query_v6 | slow_db_query | slow_db_query (yes) | yes | slow_db_query (yes) (attempt 2) | yes | slow_db_query (yes) | yes | 14 | 70.25 | ok |  |
+
+- Cause accuracy on 17 scenarios: Round 0 10 of 17 (59%, 95% interval 36% to 78%); Round 1 13 of 17
+  (76%, 53% to 90%); Round 2 13 of 17 (76%, 53% to 90%).
+- Component accuracy: Round 0 12 of 17 (71%); Round 1 14 of 17 (82%); Round 2 14 of 17 (82%).
+- All 179 requests returned HTTP 200 and no scenario ended as `provider_failed`, so no scenario needed an attempt 2.
+- Each scenario ran once, so a change in one scenario may be run-to-run variation. The numbers are small and not a
+  measure of the prompt's effect.
