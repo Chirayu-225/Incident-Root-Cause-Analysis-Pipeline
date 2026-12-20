@@ -46,6 +46,14 @@ TRACE_GAP_RULE = (
     "component is 'caller -> callee'. First check that the caller's own memory_mb and cpu_usage "
     "are normal. If they are not, the slowness may come from the caller itself.")
 
+# Round 3b (docs/prompt-changes.md). Agent prompt only.
+ALIGNED_EVENT_RULE = (
+    "If a deploy or config event is less than about a minute before the symptom starts, and it is "
+    "on the service where the symptom starts, use it as the cause. The category follows the event "
+    "kind: config means bad_config_deploy, image means bad_code_deploy. Do this even when the "
+    "errors look like a database or dependency problem: such errors are the effect of the change. "
+    "Do not look for a deeper cause.")
+
 
 def _common() -> str:
     s = settings()
@@ -71,6 +79,8 @@ Tools (all read-only, time in unix seconds):
 {DEPLOY_TIMING_RULE}
 
 {TRACE_GAP_RULE}
+
+{ALIGNED_EVENT_RULE}
 
 Report schema:
 {REPORT_SCHEMA}
