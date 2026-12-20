@@ -1,6 +1,6 @@
 # 0002: Groq with Gemini fallback, no local model
 
-**Status:** accepted
+**Status:** accepted; the choice of main model is replaced by 0004
 
 **Context.** The project has no budget. No local model is installed.
 

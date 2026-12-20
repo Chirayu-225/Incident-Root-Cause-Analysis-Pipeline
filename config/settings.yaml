@@ -31,7 +31,7 @@ llm:
   # All providers use the OpenAI-compatible chat API.
   # "primary" is the default; the runner options --provider and --model choose another entry from "providers".
   # There is no fallback. To add one, set "fallback" in the same form as "primary".
-  primary: {provider: groq, model: openai/gpt-oss-120b}
+  primary: {provider: gemini, model: gemini-3.5-flash-lite}  # main model, see docs/decisions/0004
   providers:
     groq:
       base_url: https://api.groq.com/openai/v1
