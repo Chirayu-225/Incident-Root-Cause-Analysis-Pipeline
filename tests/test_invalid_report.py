@@ -34,6 +34,27 @@ def test_same_invalid_scenario_from_two_methods_is_counted_once():
     assert "Invalid scenarios: 1" in summarize(rows)
 
 
+def test_report_lists_not_covered_scenarios_apart_from_invalid_ones():
+    rows = [row("a"), row("c", "invalid", False, ["no alert in the snapshot"]),
+            row("d", "not_covered", False, ["cpu_saturation is not covered by the frozen rule (version 1)"])]
+    text = summarize(rows)
+    assert "Scenarios: 1 scored, 1 invalid (not scored), 1 not covered by the validity rule (not scored)" in text
+    assert "Invalid scenarios: 1" in text and "Scenarios not covered by the validity rule: 1" in text
+    assert "| d | queue_backlog | cpu_saturation is not covered by the frozen rule (version 1) |" in text
+    assert "| rules | 1 | 100% " in text  # accuracy counts only the scored scenario
+
+
+def test_runner_does_not_score_a_fault_the_rule_does_not_cover(make_snapshot, set_fault, tmp_path):
+    folder = tmp_path / "snaps"
+    folder.mkdir()
+    make_snapshot("good").replace(folder / "good.db")
+    set_fault(make_snapshot("other"), "cpu_saturation").replace(folder / "other.db")
+    rows = run("rules", folder, "all", 1, tmp_path / "out")
+    assert {r["scenario"]: r["status"] for r in rows} == {"good": "ok", "other": "not_covered"}
+    other = next(r for r in rows if r["scenario"] == "other")
+    assert other["report"] is None and other["steps"] == 0 and "not covered" in other["invalid_reasons"][0]
+
+
 def test_runner_skips_invalid_snapshots_and_keeps_them_in_the_file(make_snapshot, tmp_path):
     folder = tmp_path / "snaps"
     folder.mkdir()

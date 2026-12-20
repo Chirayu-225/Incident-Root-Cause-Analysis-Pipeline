@@ -2,8 +2,8 @@
 
 Usage:
   python -m recorder.run_scenarios --only slow_db_query_v1     # one scenario
-  python -m recorder.run_scenarios --priority                  # the 30 priority scenarios
-  python -m recorder.run_scenarios                             # all 50 (run overnight)
+  python -m recorder.run_scenarios --priority                  # the 35 scenarios of the 6 priority faults
+  python -m recorder.run_scenarios                             # all 55 (run overnight)
 
 Keep the laptop plugged in and turn off sleep during long runs.
 """

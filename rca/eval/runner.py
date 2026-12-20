@@ -54,16 +54,18 @@ def run(method: str, snapshots: Path, split: str, runs: int, out_dir: Path, offl
                 continue
             truth = read_truth(f)
             verdict = check_snapshot(f)  # decided from the recording alone, never from a method's answer
-            if not verdict.valid:  # not run and not scored, but kept in the report
+            if not verdict.valid:  # invalid or not covered by the frozen rule: not scored, but kept in the report
+                status = "invalid" if verdict.covered else "not_covered"
                 row = {"scenario": backend.meta["scenario_id"], "fault_type": truth["fault_type"],
                        "variation": truth["variation"], "method": method, "run": 0, "category_correct": False,
                        "component_correct": False, "evidence_validity": 0.0, "steps": 0, "latency_s": 0.0,
-                       "error": None, "status": "invalid", "invalid_reasons": verdict.reasons, "models": [],
+                       "error": None, "status": status, "invalid_reasons": verdict.reasons, "models": [],
                        "fallback_used": False, "usage": {}, "report": None}
                 rows.append(row)
                 fout.write(json.dumps(row) + "\n")
                 (trace_dir / f"{row['scenario']}_run0.json").write_text(json.dumps(row, indent=1), encoding="utf-8")
-                print(f"[INV] {row['scenario']}: not scored: {'; '.join(verdict.reasons)}")
+                mark = "INV" if verdict.covered else "N/C"
+                print(f"[{mark}] {row['scenario']}: not scored: {'; '.join(verdict.reasons)}")
                 continue
             for run_i in range(runs):
                 t0 = time.time()

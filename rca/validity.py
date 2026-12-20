@@ -8,10 +8,13 @@ A scenario is valid only if both checks pass:
 The check reads the snapshot file and the two YAML files (catalog and scenario list). It uses no network, no
 LLM and no agent or baseline result, and must never do so: validity is decided from the recording alone.
 
+A frozen rule judges only the faults in `validity.covers`. A snapshot of any other fault is "not covered": it is
+neither valid nor invalid, and it is never scored.
+
 Usage:
   python -m rca.validity snapshots/recorded            (a folder, or .db files)
   python -m rca.validity --todo                        (thresholds that are not calibrated yet)
-Exit code 1 if any snapshot is invalid.
+Exit code 1 if any snapshot is invalid. A snapshot that is not covered does not change the exit code.
 """
 from __future__ import annotations
 
@@ -36,6 +39,12 @@ class Validity:
     measured: dict = field(default_factory=dict)   # signal id -> numbers behind the decision
     rule_version: int | None = None
     rule_status: str | None = None                 # "draft" until the thresholds are calibrated and frozen
+    covered: bool = True        # False: the frozen rule does not judge this fault (valid is then False too)
+
+
+def _covers(cfg: dict, fault: str) -> bool:
+    """A draft rule judges every fault. A frozen one judges only the faults it lists."""
+    return cfg.get("status") != "frozen" or fault in cfg.get("covers", [])
 
 
 def _norm(text: str) -> str:
@@ -161,6 +170,10 @@ def _check(conn, path: Path, cat: dict, scen: dict) -> Validity:
     if fault not in cat["faults"]:
         out.reasons.append("cannot tell which fault this snapshot holds (not in the scenario list, no truth row)")
         return out
+    if not _covers(cfg, fault):
+        out.covered = False
+        out.reasons.append(f"{fault} is not covered by the frozen rule (version {cfg.get('version')})")
+        return out
     try:
         params = resolve(fault, entry["service"] if entry else None, entry["strength"] if entry else None)
     except KeyError as e:
@@ -227,14 +240,21 @@ def check_snapshot(path: str | Path, cat: dict | None = None, scen: dict | None 
 
 
 def todo_signals(cat: dict | None = None) -> list[str]:
-    """Thresholds that are derived or guessed and still need calibration on tune recordings."""
+    """Thresholds that are derived or guessed and still need calibration on tune recordings.
+
+    With a frozen rule, the global settings are accepted as they are and the faults it does not cover wait for a
+    later version. Both stay in the list, with a label.
+    """
     cat = cat or catalog()
+    cfg = cat.get("validity", {})
+    accepted = "accepted, not calibrated: " if cfg.get("status") == "frozen" else ""
     guessed = ("alert_", "min_", "log_")
-    lines = [f"validity.{k}: {v}" for k, v in cat.get("validity", {}).items() if k.startswith(guessed)]
+    lines = [f"{accepted}validity.{k}: {v}" for k, v in cfg.items() if k.startswith(guessed)]
     for fault, spec in cat["faults"].items():
+        later = "" if _covers(cfg, fault) else "later version: "
         for sig in (spec.get("symptom") or {}).get("signals", []):
             if sig.get("todo"):
-                lines.append(f"{fault}.{sig['id']}: threshold {sig['threshold']} ({sig['basis']})")
+                lines.append(f"{later}{fault}.{sig['id']}: threshold {sig['threshold']} ({sig['basis']})")
     return lines
 
 
@@ -257,13 +277,15 @@ def main(argv: list[str]) -> int:
     if not files:
         print("no snapshot files found")
         return 1
-    bad = 0
+    bad = uncovered = 0
     for f in files:
         v = check_snapshot(f)
-        bad += not v.valid
+        uncovered += not v.covered
+        bad += v.covered and not v.valid
+        word = "valid" if v.valid else "INVALID" if v.covered else "NOT COVERED"
         tag = "" if v.rule_status == "frozen" else f"  [rule {v.rule_status}]"
-        print(f"{v.scenario_id}  {'valid' if v.valid else 'INVALID'}  {' | '.join(v.reasons)}{tag}")
-    print(f"checked {len(files)} snapshot(s), {bad} invalid")
+        print(f"{v.scenario_id}  {word}  {' | '.join(v.reasons)}{tag}")
+    print(f"checked {len(files)} snapshot(s), {bad} invalid, {uncovered} not covered")
     return 1 if bad else 0
 
 

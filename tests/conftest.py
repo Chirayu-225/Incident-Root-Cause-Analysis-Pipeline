@@ -1,3 +1,5 @@
+import sqlite3
+
 import pytest
 
 from scripts.make_sample_snapshots import SCENARIOS, make
@@ -55,3 +57,15 @@ def make_snapshot(tmp_path):
             w.set_truth(fault, component, "test", [fault], [component])
         return path
     return build
+
+
+@pytest.fixture
+def set_fault():
+    """Rewrite the fault in a fake snapshot's truth row. Returns the path."""
+    def change(path, fault):
+        conn = sqlite3.connect(path)
+        conn.execute("UPDATE truth SET fault_type = ?", (fault,))
+        conn.commit()
+        conn.close()
+        return path
+    return change

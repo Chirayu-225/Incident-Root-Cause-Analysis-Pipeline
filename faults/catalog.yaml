@@ -30,7 +30,8 @@
 #              derived - computed from the injected setting, never measured
 #              guess   - no solid basis
 #   todo       true on every signal whose number is not from an alert and not measured yet. Calibrate it on TUNE recordings only
-#              (never on the holdout and never with an agent result), then set status to "frozen".
+#              (never on the holdout and never with an agent result). A fault may be in `covers` only when none of its
+#              signals has a todo.
 #   threshold  a number, or one number per strength level
 #   metric     stat (max|min|mean|last) of the fault window against the baseline mean:
 #              compare ratio = stat / baseline (up: >= threshold, down: <= threshold)
@@ -41,12 +42,15 @@
 # {service} is the scenario's target service.
 validity:
   version: 1
-  status: draft                 # TODO: set to "frozen" before the holdout is recorded
-  alert_min_after_fault_s: 60   # TODO(guess): the alert is at least this long after the fault starts
-  alert_slack_s: 120            # TODO(guess): and at most fault_s + this (the injector recreates containers)
+  status: frozen                # do not change a threshold of a covered fault; an extension is a new version
+  # The frozen rule judges only these faults. The others have no tune recordings yet and are reported as "not covered".
+  covers: [slow_db_query, memory_leak, queue_backlog, network_latency, bad_code_deploy, bad_config_deploy]
+  # The settings marked "accepted" are not calibrated: see "Global settings" in docs/validity-rule.md.
+  alert_min_after_fault_s: 60   # accepted: the alert is at least this long after the fault starts
+  alert_slack_s: 120            # accepted: and at most fault_s + this (the injector recreates containers)
   baseline_skip_s: 60           # ignore the first minute of the window: the [1m] rate windows are still filling
-  min_points: 4                 # TODO(guess): fewest metric points in the baseline and in the fault window
-  log_rate_ratio: 3             # TODO(guess): log rate in the fault window vs the baseline rate
+  min_points: 4                 # accepted: fewest metric points in the baseline and in the fault window
+  log_rate_ratio: 3             # accepted: log rate in the fault window vs the baseline rate
 
 # Words that must never appear in data the agent can read.
 leak_terms: [inject, fault, chaos, toxiproxy, toxic, experiment, scenario, ground truth, drop index]

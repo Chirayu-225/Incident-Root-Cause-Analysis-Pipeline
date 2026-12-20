@@ -1,11 +1,13 @@
 """The validity rule on small fake snapshots. No Docker, no network."""
 import ast
+import copy
 import sqlite3
 import subprocess
 import sys
 
 import pytest
 
+from rca.catalog import catalog
 from rca.config import ROOT
 from rca.validity import check_snapshot, main, todo_signals
 
@@ -91,6 +93,62 @@ def test_no_errors_at_all_is_zero_and_does_not_pass(make_snapshot):
 def test_telemetry_gap_is_still_not_enough_data(make_snapshot):
     m = check_snapshot(add_rates(make_snapshot("gap", kind="logs"), requests=False)).measured["order_errors"]
     assert not m["passed"] and "not enough data" in m["note"]
+
+
+@pytest.mark.parametrize("baseline_lines, passed", [(20, True), (40, False)])
+def test_log_rate_ratio_with_a_non_zero_baseline(make_snapshot, baseline_lines, passed):
+    # 26 lines in the 180 s fault window against 20 or 40 in the 540 s baseline: 3.9 or 1.95 times the baseline rate
+    path = make_snapshot("noisy_logs", kind="logs")
+    fault_at = 1_765_000_000 // 15 * 15 + 600  # the same times as make_snapshot
+    conn = sqlite3.connect(path)
+    insert = "INSERT INTO logs (ts, service, severity, message) VALUES (?, 'order-service', 'ERROR', 'KeyError')"
+    conn.executemany(insert, [(fault_at - 10 * (n + 1),) for n in range(baseline_lines)])
+    conn.commit()
+    conn.close()
+    m = check_snapshot(path).measured["bug_log"]
+    assert m["baseline"] == baseline_lines and m["observed"] == 26
+    assert m["observed"] >= m["threshold"] and m["passed"] is passed  # only the rate decides
+
+
+def test_a_fault_outside_the_frozen_rule_is_not_covered(make_snapshot, set_fault):
+    path = set_fault(make_snapshot("other"), "cpu_saturation")
+    v = check_snapshot(path)
+    assert not v.covered and not v.valid and v.measured == {}
+    assert v.reasons == ["cpu_saturation is not covered by the frozen rule (version 1)"]
+    assert check_snapshot(make_snapshot("flat", symptom=False)).covered  # a covered fault is still judged
+    draft = copy.deepcopy(catalog())
+    draft["validity"]["status"] = "draft"
+    assert check_snapshot(path, draft).covered  # a draft rule judges every fault
+
+
+def test_not_covered_does_not_change_the_exit_code(make_snapshot, set_fault, capsys):
+    path = set_fault(make_snapshot("other"), "cpu_saturation")
+    assert main([str(path)]) == 0
+    out = capsys.readouterr().out
+    assert "other  NOT COVERED" in out and "0 invalid, 1 not covered" in out
+    make_snapshot("bad", symptom=False)
+    assert main([str(path.parent)]) == 1
+
+
+def test_every_covered_fault_is_fully_calibrated():
+    cat = catalog()
+    cfg = cat["validity"]
+    assert cfg["status"] == "frozen" and cfg["covers"]
+    for fault in cfg["covers"]:
+        spec = cat["faults"][fault]
+        assert spec["symptom"]["signals"], fault
+        for sig in spec["symptom"]["signals"]:
+            name = f"{fault}.{sig['id']}"
+            assert not sig.get("todo") and sig["basis"] in ("alert", "measured"), name
+            if isinstance(sig["threshold"], dict):
+                assert set(sig["threshold"]) == set(spec["strengths"]), name
+
+
+def test_todo_list_labels_accepted_settings_and_later_faults():
+    todo = todo_signals()
+    assert "accepted, not calibrated: validity.log_rate_ratio: 3" in todo
+    assert any(line.startswith("later version: cpu_saturation.cpu") for line in todo)
+    assert all(line.startswith(("accepted, not calibrated: ", "later version: ")) for line in todo)
 
 
 def test_command_line_exit_code_and_lines(make_snapshot, capsys):

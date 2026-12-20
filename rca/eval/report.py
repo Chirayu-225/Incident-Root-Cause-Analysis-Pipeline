@@ -26,9 +26,11 @@ def _pct(x: float) -> str:
 
 
 def summarize(rows: list[dict]) -> str:
-    """Tables over the scored rows. Invalid scenarios are not scored, but they are listed with their reasons."""
+    """Tables over the scored rows. Invalid scenarios, and scenarios the frozen validity rule does not
+    cover, are not scored, but they are listed with their reasons."""
     invalid = [r for r in rows if r.get("status") == "invalid"]
-    rows = [r for r in rows if r.get("status") != "invalid"]
+    not_covered = [r for r in rows if r.get("status") == "not_covered"]
+    rows = [r for r in rows if r.get("status") not in ("invalid", "not_covered")]
     by_method: dict[str, list[dict]] = defaultdict(list)
     for r in rows:
         by_method[r["method"]].append(r)
@@ -65,12 +67,16 @@ def summarize(rows: list[dict]) -> str:
         out += ["", "Models: " + ", ".join(models)]
 
     bad = {r["scenario"]: r for r in invalid}  # one entry per scenario, even if several methods listed it
+    uncovered = {r["scenario"]: r for r in not_covered}
     scored = {r["scenario"] for r in rows}
-    out += ["", f"Scenarios: {len(scored)} scored, {len(bad)} invalid (not scored)"]
-    if bad:
-        out += ["", f"Invalid scenarios: {len(bad)}", "", "| Scenario | Fault | Reason |", "|---|---|---|"]
-        for sid, r in sorted(bad.items()):
-            reason = "; ".join(r.get("invalid_reasons") or ["invalid"]).replace("|", "/")
+    out += ["", f"Scenarios: {len(scored)} scored, {len(bad)} invalid (not scored)"
+                + (f", {len(uncovered)} not covered by the validity rule (not scored)" if uncovered else "")]
+    for title, group in (("Invalid scenarios", bad), ("Scenarios not covered by the validity rule", uncovered)):
+        if not group:
+            continue
+        out += ["", f"{title}: {len(group)}", "", "| Scenario | Fault | Reason |", "|---|---|---|"]
+        for sid, r in sorted(group.items()):
+            reason = "; ".join(r.get("invalid_reasons") or [r["status"]]).replace("|", "/")
             out.append(f"| {sid} | {r['fault_type']} | {reason} |")
     return "\n".join(out)
 

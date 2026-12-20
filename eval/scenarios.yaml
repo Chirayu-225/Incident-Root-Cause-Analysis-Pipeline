@@ -26,8 +26,9 @@ traffic: {low: 12, normal: 20, high: 35}   # k6 requests per second
 axis_exceptions:         # variations allowed to differ from v1 in only one axis
   bad_config_deploy: [v4, v5]
 
-# If the schedule slips, record only these first (6 x 5 = 30 scenarios).
-priority: [slow_db_query, db_pool_exhausted, queue_backlog, network_latency, bad_config_deploy, bad_code_deploy]
+# If the schedule slips, record only these first (35 scenarios: 17 tune and 18 holdout). The frozen validity rule covers
+# the same six faults (validity.covers in faults/catalog.yaml).
+priority: [slow_db_query, memory_leak, queue_backlog, network_latency, bad_config_deploy, bad_code_deploy]
 
 scenarios:
   # ---- slow_db_query

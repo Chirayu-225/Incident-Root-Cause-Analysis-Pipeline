@@ -74,5 +74,7 @@ Python, FastAPI, Postgres, Redis, Docker Compose, k6, Toxiproxy, OpenTelemetry, 
 - A recorded scenario counts only if it is valid: its alert fired and the fault is visible in at least one
   signal (`docs/validity-rule.md`). Invalid scenarios are not scored. The report lists each one with the
   reason and gives the count, so the number of scored scenarios can be below 55.
+- The validity rule is frozen for 6 of the 10 faults, which is 18 of the 30 holdout scenarios. The other 4 faults have no
+  tune recordings yet. Their scenarios are reported as "not covered" and are not scored.
 - The holdout differs from tune in fault strength and traffic level (and in the target service for some
   faults), so a good tune score does not guarantee the same score on the holdout.
