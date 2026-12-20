@@ -146,3 +146,68 @@ its attempt 2 (attempt 1 was `provider_failed`). The Change column compares Roun
 - All 179 requests returned HTTP 200 and no scenario ended as `provider_failed`, so no scenario needed an attempt 2.
 - Each scenario ran once, so a change in one scenario may be run-to-run variation. The numbers are small and not a
   measure of the prompt's effect.
+
+- Round 2 result: 13 of 17, no gain. memory_leak_v2 became correct but its evidence still cites the unrelated deploy
+  event (no gap number in its thoughts), so the flip is run-to-run variation. Only 5 of 17 scenarios wrote a gap number.
+
+## Round 3
+
+- **Date:** 2026-12-20
+- **Model:** gemini-3.5-flash-lite (`gemini`, no fallback), temperature 0
+- **Git hash:** 9b8f37a (Round 3b); Round 3a is e664dfb. The run used exactly this code, with both changes.
+- **File:** `rca/agent/prompts.py`: two new constants, `TRACE_GAP_RULE` (3a) and `ALIGNED_EVENT_RULE` (3b), placed after
+  `DEPLOY_TIMING_RULE` and inserted into the tool-using agent's system prompt in that order. `DEPLOY_TIMING_RULE` and
+  `CATEGORY_RULES` are unchanged. The no-tools baseline prompt is unchanged.
+- **Command:** same as Round 0, with `--out results/round3`.
+
+**Text added, 3a (`TRACE_GAP_RULE`):**
+
+> To find where time is lost, open a slow trace and compare each slow span with the spans inside it. If a caller's
+> span is slow but the span of the service it called is short, the time is lost in the call between the two services:
+> the cause is network_latency, and the component is 'caller -> callee'. First check that the caller's own memory_mb
+> and cpu_usage are normal. If they are not, the slowness may come from the caller itself.
+
+**Text added, 3b (`ALIGNED_EVENT_RULE`):**
+
+> If a deploy or config event is less than about a minute before the symptom starts, and it is on the service where
+> the symptom starts, use it as the cause. The category follows the event kind: config means bad_config_deploy, image
+> means bad_code_deploy. Do this even when the errors look like a database or dependency problem: such errors are the
+> effect of the change. Do not look for a deeper cause.
+
+**Reasons.**
+- 3a: Round 2 traces: in network_latency_v2 and v6 the agent writes that the callee span is short while the caller
+  span is long (order-service 2.6 ms vs api-service 1052 ms in v6; 2.5 ms vs 1402 ms in v2) but cannot name a
+  category, and falls back to the unrelated deploy event. In v1 it opened a slow trace but wrote no such remark.
+- 3b: bad_config_deploy_v1: the agent computed a 52 s gap for the config event on order-service, ignored it, and
+  answered db_pool_exhausted. Wrong answers on this scenario in rounds 0 to 2: slow_db_query (rounds 0 and 1),
+  db_pool_exhausted (round 2).
+
+**Results.** Each cause cell is the answer, then whether it was correct. Round 1 for `slow_db_query_v6` is its attempt 2.
+The Change column compares Round 3 with Round 2; for each changed scenario the last column says whether the thoughts
+mention a new rule.
+
+| Scenario | Truth | R0 cause | R0 comp. | R1 cause | R1 comp. | R2 cause | R2 comp. | R3 cause | R3 comp. | Requests | Seconds | Status | Change | Mentions the new rule |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| bad_code_deploy_v1 | bad_code_deploy | bad_code_deploy (yes) | yes | bad_code_deploy (yes) | yes | bad_code_deploy (yes) | yes | bad_code_deploy (yes) | yes | 7 | 16.55 | ok |  |  |
+| bad_code_deploy_v2 | bad_code_deploy | bad_code_deploy (yes) | yes | bad_code_deploy (yes) | yes | bad_code_deploy (yes) | yes | bad_code_deploy (yes) | yes | 7 | 49.63 | ok |  |  |
+| bad_code_deploy_v6 | bad_code_deploy | bad_code_deploy (yes) | yes | bad_code_deploy (yes) | yes | bad_code_deploy (yes) | yes | bad_code_deploy (yes) | yes | 10 | 30.69 | ok |  |  |
+| bad_config_deploy_v1 | bad_config_deploy | slow_db_query (no) | yes | slow_db_query (no) | yes | db_pool_exhausted (no) | yes | bad_config_deploy (yes) | yes | 11 | 65.82 | ok | **changed vs Round 2: cause no -> yes** | yes: quotes the Round 3b rule in 3 thoughts and applies it ('use it as the cause') |
+| bad_config_deploy_v2 | bad_config_deploy | bad_config_deploy (yes) | yes | bad_config_deploy (yes) | yes | bad_config_deploy (yes) | yes | bad_config_deploy (yes) | yes | 4 (1 HTTP 503, retried) | 27.15 | ok |  |  |
+| memory_leak_v1 | memory_leak | memory_leak (yes) | yes | memory_leak (yes) | yes | memory_leak (yes) | yes | memory_leak (yes) | yes | 8 | 31.63 | ok |  |  |
+| memory_leak_v2 | memory_leak | bad_code_deploy (no) | yes | bad_code_deploy (no) | yes | memory_leak (yes) | yes | memory_leak (yes) | yes | 8 | 41.56 | ok |  |  |
+| memory_leak_v6 | memory_leak | memory_leak (yes) | yes | memory_leak (yes) | yes | memory_leak (yes) | yes | memory_leak (yes) | yes | 9 | 49.05 | ok |  |  |
+| network_latency_v1 | network_latency | bad_code_deploy (no) | no | bad_code_deploy (no) | no | bad_code_deploy (no) | no | bad_code_deploy (no) | no | 8 (1 HTTP 503, retried) | 35.61 | ok |  |  |
+| network_latency_v2 | network_latency | bad_code_deploy (no) | no | network_latency (yes) | no | bad_code_deploy (no) | no | network_latency (yes) | yes | 15 | 81.43 | ok | **changed vs Round 2: cause no -> yes; component no -> yes ('api-service' -> 'api-service -> order-service')** | partly: the thoughts compute the 186 s gap and quote the timing rule and the Round 3b rule; no thought uses the Round 3a wording (the component is written 'api-service -> order-service') |
+| network_latency_v6 | network_latency | bad_code_deploy (no) | no | bad_code_deploy (no) | no | bad_code_deploy (no) | no | bad_code_deploy (no) | no | 4 | 18.14 | ok |  |  |
+| queue_backlog_v1 | queue_backlog | queue_backlog (yes) | yes | queue_backlog (yes) | yes | queue_backlog (yes) | yes | queue_backlog (yes) | yes | 13 | 63.45 | ok |  |  |
+| queue_backlog_v2 | queue_backlog | none (no) | no | queue_backlog (yes) | yes | queue_backlog (yes) | yes | queue_backlog (yes) | yes | 14 | 64.93 | ok |  |  |
+| queue_backlog_v6 | queue_backlog | queue_backlog (yes) | yes | queue_backlog (yes) | yes | queue_backlog (yes) | yes | queue_backlog (yes) | yes | 14 | 69.92 | ok |  |  |
+| slow_db_query_v1 | slow_db_query | slow_db_query (yes) | yes | slow_db_query (yes) | yes | slow_db_query (yes) | yes | bad_code_deploy (no) | no | 5 | 30.08 | ok | **changed vs Round 2: cause yes -> no; component yes -> no ('order-service -> postgres' -> 'api-service')** | no: no thought mentions either new rule; it stopped after 3 tool calls on the api-service image event without writing a gap |
+| slow_db_query_v2 | slow_db_query | bad_code_deploy (no) | no | slow_db_query (yes) | yes | slow_db_query (yes) | yes | slow_db_query (yes) | no | 14 | 69.84 | ok | **changed vs Round 2: component yes -> no ('order-service -> postgres' -> 'order-service')** | no: no thought mentions either new rule |
+| slow_db_query_v6 | slow_db_query | slow_db_query (yes) | yes | slow_db_query (yes) | yes | slow_db_query (yes) | yes | slow_db_query (yes) | no | 14 | 66.96 | ok | **changed vs Round 2: component yes -> no ('order-service -> postgres' -> 'order-service')** | no: no thought mentions either new rule |
+
+- Cause accuracy on 17 scenarios: Round 0 10 (59%); Round 1 13 (76%); Round 2 13 (76%);
+  Round 3 14 of 17 (82%, 95% interval 59% to 94%).
+- Component accuracy: Round 0 12 of 17; Round 1 14; Round 2 14; Round 3 12 of 17 (71%).
+- 165 requests, 2 of them HTTP 503 (each retried successfully); no scenario was `provider_failed`, so no attempt 2.
+- Each scenario ran once, so a change in one scenario may be run-to-run variation.
