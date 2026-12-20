@@ -44,6 +44,10 @@ changes (see "Freeze").
 - The three runs of one scenario use different cache keys (run 0, 1, 2), so they are separate calls to the model.
 - Rerunning the same run number replays the replies already cached and continues from where it stopped. It is the same run,
   not a new draw. The cache does not store empty replies; they are asked again.
+- **Result folders.** The runner overwrites `<method>.jsonl` at every command. Each command (each day, and each rerun of a
+  `provider_failed` scenario) therefore uses its own `--out` folder, and all folders are given to the script. A failed
+  attempt stays in its folder and is counted; a scored row of the same method, scenario and run in a later folder is the
+  one that is scored.
 - Request budget, for planning: the Round 3 agent runs used about 10 requests each, so 36 agent runs need about 360
   requests, plus retries and the no-tools baseline. This does not fit in one day of 500 requests; expect two days.
 
@@ -55,7 +59,9 @@ changes (see "Freeze").
   (`rca.eval.report.wilson`). The interval is only approximate: the 3 runs of one scenario are not independent, so it is
   narrower than it should be.
 - **Per-scenario table:** runs correct out of 3, for cause and for component, for each method (the rules baseline: 0 or 1).
-  It is built from the result files (`results/<method>.jsonl`).
+  It is made by `python -m rca.eval.per_scenario --results <folder> [<folder> ...]` from the result files
+  (`<folder>/<method>.jsonl`). The same script lists the `provider_failed` attempts, the timeouts and the
+  `model_mismatch` rows per scenario, and the invalid and not-covered scenarios apart.
 - Also reported, not primary: accuracy by fault type, evidence validity, steps, tokens, seconds and requests per run.
 
 ## What is scored and what is not
