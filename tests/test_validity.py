@@ -104,7 +104,9 @@ def test_command_line_exit_code_and_lines(make_snapshot, capsys):
 
 def test_todo_list_names_every_unmeasured_threshold():
     todo = "\n".join(todo_signals())
-    assert "queue_backlog.queue" in todo and "slow_db_query.db_p95" in todo and "validity.alert_slack_s" in todo
+    assert ("db_pool_exhausted.pool_in_use" in todo and "cache_stampede.hit_rate" in todo
+            and "validity.alert_slack_s" in todo)
+    assert "queue_backlog.queue" not in todo and "slow_db_query.db_p95" not in todo  # measured on tune recordings
     assert "slow_db_query.api_p95" not in todo  # its threshold is the one in the alert text
 
 

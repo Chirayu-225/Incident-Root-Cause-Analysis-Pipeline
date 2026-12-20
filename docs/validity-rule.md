@@ -68,14 +68,57 @@ python -m rca.eval.runner --method rules      # invalid snapshots are skipped an
 `check_snapshot(path)` in `rca/validity.py` returns `valid`, `reasons` (why it is invalid, or which signals moved)
 and `measured` (the numbers behind each signal).
 
+## Calibration record
+
+The rule is still a **draft** (`validity.status: draft`). These eight signals are calibrated (`basis: measured`).
+
+**Data:** 17 tune snapshots, v1, v2 and v6 of slow_db_query, memory_leak, queue_backlog, network_latency and
+bad_code_deploy, and v1 and v2 of bad_config_deploy (it has no strength setting). No holdout recording and no agent
+result was used.
+
+| Signal | Threshold | Noise | Weakest observed fault | Margin: fault / threshold | Margin: threshold / noise |
+|---|---|---|---|---|---|
+| `slow_db_query.db_p95` | 3.7x | 1.03x | 13.1x (v1) | 3.5 | 3.6 |
+| `memory_leak.mem` | 1.75x | 1.01x | 3.04x (v2) | 1.7 | 1.7 |
+| `queue_backlog.queue` | 20 jobs | 2 jobs | 264 jobs (v6) | 13.2 | 10 |
+| `queue_backlog.job_p95` | 8x | 2.16x | 30.3x (v6) | 3.8 | 3.7 |
+| `network_latency.api_p95_ratio` | 21x | 1.91x | 233x (v6) | 11.1 | 11.0 |
+| `bad_code_deploy.bug_log` | 20 lines | 0 lines | 396 lines (v6) | 19.8 | 20 |
+| `bad_config_deploy.target_log` | 37 lines | 0 lines | 1,347 lines (v1) | 36.4 | 37 |
+| `bad_code_deploy.order_errors`, strength 0.4 | 0.08 | 0 | 0.157 (v6) | 2.0 | noise is 0 |
+| `bad_code_deploy.order_errors`, strength 0.7 | 0.13 | 0 | 0.255 (v1) | 2.0 | noise is 0 |
+| `bad_code_deploy.order_errors`, strength 1.0 | 0.22 | 0 | 0.443 (v2) | 2.0 | noise is 0 |
+
+**Method:**
+
+- Noise is the largest baseline-only value in all 17 snapshots. For a ratio it is the larger of max/mean and
+  max/median of the baseline.
+- The threshold is the geometric mean of the noise and the weakest observed fault, rounded. For log signals, zero
+  noise lines count as 1.
+- `order_errors`: the noise is exactly 0, so there is no geometric mean. The threshold is half the observed value at
+  each strength.
+- `queue`: the geometric mean is 23, but the threshold stays at 20. The weakest holdout case (strength 0.4 at low
+  traffic) is estimated at only about 80 jobs, and 20 is still 10 times the noise.
+
+**Limits of this calibration:**
+
+- Each `order_errors` strength and each `target_log` service rests on one recording.
+- Strength 0.4 with low traffic is not measured. v6 was recorded at normal traffic.
+- The tune scenarios pass by construction: the thresholds were set below their values. That they are valid is not
+  evidence that the rule works on new recordings.
+- `network_latency.api_span_p95` is borderline in `network_latency_v6`: 1,016 ms against its alert threshold of
+  1,000 ms. It may fail in a holdout scenario at strength 0.4. The other two signals of that fault have wide margins.
+- The signals of db_pool_exhausted, dependency_failure, cache_stampede and cpu_saturation that are marked
+  `todo: true`, and the global settings marked as guesses, are not calibrated.
+
 ## Limits
 
 - The alert is scheduled by the recorder (`fault_s` after the fault starts). Nothing reads it from an alerting
   system, so the alert check proves the timing and the text, not that a real alert rule fired. The symptom check
   is what shows the fault is visible.
 - A snapshot recorded before this rule has no `fault_start_ts` and is invalid. Record it again.
-- Most thresholds are not measured yet (see the `basis` and `todo` fields in the catalog). Only the thresholds
-  taken from the alert text (`basis: alert`) are fixed. Until the rule is frozen, a result of "invalid" can mean the
+- Some thresholds are not measured yet (see the `basis` and `todo` fields in the catalog, and "Calibration record"
+  above for the measured ones). Only the thresholds taken from the alert text (`basis: alert`) are fixed. Until the rule is frozen, a result of "invalid" can mean the
   threshold is wrong, not the recording.
 - "Any one signal" is a low bar on purpose. It rejects a scenario that has no visible effect, and does not claim
   the effect is easy to find.

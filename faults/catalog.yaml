@@ -26,9 +26,10 @@
 # Signal fields:
 #   kind       metric | log | span
 #   basis      alert   - the number is the one in the alert text (for example "above 1 s")
+#              measured - calibrated on the tune recordings (see "Calibration record" in docs/validity-rule.md)
 #              derived - computed from the injected setting, never measured
 #              guess   - no solid basis
-#   todo       true on every signal whose number is not from an alert. Calibrate it on TUNE recordings only
+#   todo       true on every signal whose number is not from an alert and not measured yet. Calibrate it on TUNE recordings only
 #              (never on the holdout and never with an agent result), then set status to "frozen".
 #   threshold  a number, or one number per strength level
 #   metric     stat (max|min|mean|last) of the fault window against the baseline mean:
@@ -64,8 +65,8 @@ faults:
       1.0: {kept: 0}
     symptom:
       signals:
-    # strength = share of slow order lookups. Only the alert threshold is solid; the rest is unmeasured.
-      - {id: db_p95, kind: metric, service: postgres, metric: p95_latency_ms, stat: max, compare: ratio, direction: up, threshold: 5, basis: guess, todo: true}
+    # strength = share of slow order lookups.
+      - {id: db_p95, kind: metric, service: postgres, metric: p95_latency_ms, stat: max, compare: ratio, direction: up, threshold: 3.7, basis: measured}
       - {id: api_p95, kind: metric, service: api-service, metric: p95_latency_ms, stat: max, compare: absolute, direction: up, threshold: 50, basis: alert}
     inject:
       - {type: sql, sql: "DROP INDEX IF EXISTS orders_customer_idx"}
@@ -110,8 +111,8 @@ faults:
       1.0: {mb: 4.0}
     symptom:
       signals:
-    # api-service has a 256 MB limit over a 160 MB baseline, so its ratio cannot pass about 1.6.
-      - {id: mem, kind: metric, service: "{service}", metric: memory_mb, stat: max, compare: ratio, direction: up, threshold: 1.3, basis: guess, todo: true}
+    # api-service has a 256 MB limit; its ratio levelled off near 3 in the tune recording.
+      - {id: mem, kind: metric, service: "{service}", metric: memory_mb, stat: max, compare: ratio, direction: up, threshold: 1.75, basis: measured}
     inject:
       - {type: ctl, service: "{service}", body: {retain: true, retain_mb: "{mb}"}}
     stop:
@@ -130,8 +131,8 @@ faults:
     symptom:
       signals:
     # queue growth at the weakest setting and low traffic is about 70 jobs in the fault window
-      - {id: queue, kind: metric, service: worker-service, metric: queue_length, stat: max, compare: absolute, direction: up, threshold: 20, basis: derived, todo: true}
-      - {id: job_p95, kind: metric, service: worker-service, metric: p95_latency_ms, stat: max, compare: ratio, direction: up, threshold: 10, basis: derived, todo: true}
+      - {id: queue, kind: metric, service: worker-service, metric: queue_length, stat: max, compare: absolute, direction: up, threshold: 20, basis: measured}
+      - {id: job_p95, kind: metric, service: worker-service, metric: p95_latency_ms, stat: max, compare: ratio, direction: up, threshold: 8, basis: measured}
     inject:
       - {type: env, service: "{service}", vars: {WORK_DELAY_MS: "{delay}"}}
     stop:
@@ -151,7 +152,7 @@ faults:
       signals:
       - {id: api_p95, kind: metric, service: api-service, metric: p95_latency_ms, stat: max, compare: absolute, direction: up, threshold: 1000, basis: alert}
       - {id: api_span_p95, kind: span, service: api-service, measure: p95_duration_ms, compare: absolute, direction: up, threshold: 1000, basis: alert}
-      - {id: api_p95_ratio, kind: metric, service: api-service, metric: p95_latency_ms, stat: max, compare: ratio, direction: up, threshold: 5, basis: guess, todo: true}
+      - {id: api_p95_ratio, kind: metric, service: api-service, metric: p95_latency_ms, stat: max, compare: ratio, direction: up, threshold: 21, basis: measured}
     inject:
       - {type: toxic, proxy: order, body: {name: lat, type: latency, attributes: {latency: "{latency}", jitter: 200}}}
     stop:
@@ -190,7 +191,7 @@ faults:
       signals:
       - {id: api_errors, kind: metric, service: api-service, metric: error_rate, stat: max, compare: absolute, direction: up, threshold: 0.2, basis: alert}
       - {id: api_span_errors, kind: span, service: api-service, measure: error_share, compare: absolute, direction: up, threshold: 0.2, basis: alert}
-      - {id: target_log, kind: log, service: "{service}", severity: ERROR, patterns: ["database connection", "name resolution"], threshold: 10, basis: guess, todo: true}
+      - {id: target_log, kind: log, service: "{service}", severity: ERROR, patterns: ["database connection", "name resolution"], threshold: 37, basis: measured}
     inject:
       - {type: env, service: "{service}", vars: {"{key}": "{value}"}}
       - {type: ledger, service: "{service}", kind: config, detail: "environment updated: {key}"}
@@ -209,10 +210,10 @@ faults:
       1.0: {bug: 1.0}
     symptom:
       signals:
-    # order-service errors are about 0.3 x the bug share (only order lists fail); the thresholds are half of that.
-      - {id: order_errors, kind: metric, service: order-service, metric: error_rate, stat: max, compare: absolute, direction: up, threshold: {0.4: 0.06, 0.7: 0.1, 1.0: 0.15}, basis: derived, todo: true}
+    # the order_errors thresholds are half of the error rate measured at each strength.
+      - {id: order_errors, kind: metric, service: order-service, metric: error_rate, stat: max, compare: absolute, direction: up, threshold: {0.4: 0.08, 0.7: 0.13, 1.0: 0.22}, basis: measured}
       - {id: api_errors, kind: metric, service: api-service, metric: error_rate, stat: max, compare: absolute, direction: up, threshold: 0.05, basis: alert}
-      - {id: bug_log, kind: log, service: order-service, severity: ERROR, patterns: ["KeyError"], threshold: 10, basis: guess, todo: true}
+      - {id: bug_log, kind: log, service: order-service, severity: ERROR, patterns: ["KeyError"], threshold: 20, basis: measured}
     inject:
       - {type: env, service: "{service}", vars: {APP_VERSION: "1.5.0", BUG_RATE: "{bug}"}}
       - {type: ledger, service: "{service}", kind: image, detail: "image updated: {service} 1.4.0 -> 1.5.0"}
