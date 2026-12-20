@@ -7,7 +7,8 @@
 
 - Every response is cached on disk (key = provider + full request + run number), so repeat runs are independent
   and an interrupted run can resume. Run 0 keeps the key without a number: replies cached earlier stay valid.
-- Retries with backoff on 429 and 5xx, then fails (or switches provider, if a fallback is set). A wait longer
+- Retries with backoff: up to 6 attempts on a 5xx (waits of 5, 10, 20, 40 and 60 s), 4 on a 429 or a network
+  error, then fails (or switches provider, if a fallback is set). A wait longer
   than max_wait_s (a daily quota, for example) fails at once.
 - Every call is logged with its provider and model. A fallback is shown as an error.
 - An optional scenario deadline stops all calls and waits (ScenarioTimeout).
@@ -46,6 +47,10 @@ class InvalidOutput(LLMError):
 
 class ScenarioTimeout(RuntimeError):
     """The scenario ran out of time. Not an LLMError: it must not trigger the fallback provider."""
+
+
+RETRY_5XX_WAITS = (5, 10, 20, 40, 60)  # seconds between the 6 attempts at one request that gets an HTTP 5xx
+OTHER_ATTEMPTS = 4                      # attempts at one request that gets a 429 or a network error
 
 
 class BudgetStop(RuntimeError):
@@ -310,7 +315,7 @@ class LLMClient:
             raise LLMError("cache miss in offline mode")
 
         last = "no attempt"
-        for attempt in range(4):
+        for attempt in range(len(RETRY_5XX_WAITS) + 1):
             self._check_caps()
             entry = self._entry(p, msgs)
             self._wait_for_slot(p, msgs, entry)
@@ -326,6 +331,8 @@ class LLMClient:
                 last = f"network error: {e}"
                 entry.update(error=last[:300], waited_s=2 ** attempt)
                 self.trace.append(entry)
+                if attempt >= OTHER_ATTEMPTS - 1:
+                    break
                 self._sleep(2 ** attempt)
                 continue
             entry.update(status=r.status_code, latency_s=round(time.time() - t0, 3))
@@ -334,7 +341,15 @@ class LLMClient:
                 last = f"HTTP {r.status_code}"
                 entry["error"] = r.text[:500]
                 asked = retry_after_s(r)
-                delay = asked if asked is not None else 2 ** (attempt + 1)
+                if r.status_code >= 500:  # a busy server: wait longer between more attempts
+                    if attempt >= len(RETRY_5XX_WAITS):
+                        break
+                    default = RETRY_5XX_WAITS[attempt]
+                else:
+                    if attempt >= OTHER_ATTEMPTS - 1:
+                        break
+                    default = 2 ** (attempt + 1)
+                delay = asked if asked is not None else default
                 if delay > self.max_wait:  # e.g. a daily quota: fail instead of hanging
                     raise LLMError(f"{last}, retry-after {delay:.0f} s is over the {self.max_wait:.0f} s cap")
                 log(f"{p['provider']} {last}, retrying in {delay:.0f} s")

@@ -10,7 +10,7 @@ from rca.agent.schema import Action
 from rca.config import settings
 from rca.eval.report import summarize
 from rca.eval.runner import run
-from rca.llm.client import BudgetStop, LLMClient, LLMError
+from rca.llm.client import BudgetStop, LLMClient, LLMError, ScenarioTimeout
 from rca.llm.limits import PACIFIC, DailyUsage, Pacer
 
 CALL = json.dumps({"action": "call_tool", "tool": "get_service_map", "args": {}})
@@ -159,6 +159,63 @@ def test_429_waits_as_long_as_the_reply_asks(cfg, clock, monkeypatch, response, 
     assert clock.slept == [expected] and [e["status"] for e in c.trace] == [429, 200]
 
 
+# ---------- retries ----------
+def test_5xx_is_retried_up_to_six_attempts_with_growing_waits(cfg, clock, monkeypatch):
+    seen = replies(monkeypatch, *[Resp(503)] * 5, ok())
+    c = LLMClient(cfg)
+    ask(c, 0)
+    assert clock.slept == [5, 10, 20, 40, 60] and len(seen) == 6
+    assert [e["status"] for e in c.trace] == [503] * 5 + [200]
+    assert [e["waited_s"] for e in c.trace[:5]] == [5, 10, 20, 40, 60]
+    assert c.daily_left() == 94  # every attempt counts as a request
+    assert ask(c, 0)[1]["cached"] and len(seen) == 6  # the reply is cached as before
+
+
+def test_a_sixth_5xx_ends_the_call_without_a_last_wait(cfg, clock, monkeypatch):
+    seen = replies(monkeypatch, default=Resp(503))
+    c = LLMClient(cfg)
+    with pytest.raises(LLMError, match=r"gave up after retries \(HTTP 503\)"):
+        ask(c, 0)
+    assert len(seen) == 6 and clock.slept == [5, 10, 20, 40, 60]
+    assert not list(c.cache_dir.glob("*.json"))  # a failure is never cached
+
+
+def test_a_5xx_retry_after_still_wins_but_the_60_s_cap_stays(cfg, clock, monkeypatch):
+    replies(monkeypatch, Resp(503, headers={"retry-after": "7"}), ok())
+    ask(LLMClient(cfg), 0)
+    assert clock.slept == [7.0]
+    seen = replies(monkeypatch, default=Resp(503, headers={"retry-after": "90"}))
+    with pytest.raises(LLMError, match="over the 60 s cap"):
+        ask(LLMClient(cfg), 1)
+    assert len(seen) == 1
+
+
+def test_429_and_network_errors_keep_four_attempts(cfg, clock, monkeypatch):
+    seen = replies(monkeypatch, default=Resp(429))
+    with pytest.raises(LLMError):
+        ask(LLMClient(cfg), 0)
+    assert len(seen) == 4 and clock.slept == [2, 4, 8]
+    clock.slept.clear()
+    calls = []
+
+    def post(url, **kw):
+        calls.append(url)
+        raise httpx.ReadTimeout("slow")
+    monkeypatch.setattr(httpx, "post", post)
+    with pytest.raises(LLMError, match="network error"):
+        ask(LLMClient(cfg), 1)
+    assert len(calls) == 4 and clock.slept == [1, 2, 4]
+
+
+def test_the_scenario_time_limit_still_stops_the_longer_waits(cfg, clock, monkeypatch):
+    replies(monkeypatch, default=Resp(503))
+    c = LLMClient(cfg)
+    c.start_scenario(100)  # 5 + 10 + 20 + 40 = 75 s fit; the 60 s wait does not
+    with pytest.raises(ScenarioTimeout):
+        ask(c, 0)
+    assert clock.slept == [5, 10, 20, 40]
+
+
 # ---------- the daily count and guard ----------
 def test_daily_count_resets_at_midnight_pacific(tmp_path, clock):
     d = DailyUsage(tmp_path / "usage.json")
@@ -258,7 +315,8 @@ def test_with_a_fallback_set_a_double_failure_is_not_provider_failed(snaps, tmp_
     cfg["fallback"] = {"provider": "pb", "model": "mb"}
     replies(monkeypatch, default=Resp(503))
     use_client(monkeypatch, cfg)
-    assert run("agent", snaps, "all", 1, tmp_path / "out")[0]["status"] == "error"
+    out = tmp_path / "out"  # both providers wait 135 s each: more than the default scenario limit of 300 s
+    assert run("agent", snaps, "all", 1, out, timeout_s=3600)[0]["status"] == "error"
 
 
 # ---------- the model that answered ----------
