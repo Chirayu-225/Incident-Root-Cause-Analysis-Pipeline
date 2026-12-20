@@ -211,3 +211,34 @@ mention a new rule.
 - Component accuracy: Round 0 12 of 17; Round 1 14; Round 2 14; Round 3 12 of 17 (71%).
 - 165 requests, 2 of them HTTP 503 (each retried successfully); no scenario was `provider_failed`, so no attempt 2.
 - Each scenario ran once, so a change in one scenario may be run-to-run variation.
+
+
+## Round 3, second run (noise check)
+
+- **Date:** 2026-12-20
+- **Model:** gemini-3.5-flash-lite (`gemini`, no fallback), temperature 0
+- **Git hash:** 1a9de91 (the Round 3 prompt, unchanged since 9b8f37a; no file under `rca/` differs)
+- **What was run:** the agent a second time (run index 1, so the cache is not reused) on 8 of the 17 tune snapshots,
+  with `--timeout 300 --no-fallback --runs 2`. Output: `results/round3_run2` (not in git).
+- **Run 0** is the original Round 3 result (`results/round3`). **Run 1** is the new run.
+
+| Scenario | Truth | Run 0 answer | Run 0 component | Run 1 answer | Run 1 component | Same? |
+|---|---|---|---|---|---|---|
+| slow_db_query_v1 | slow_db_query | bad_code_deploy (wrong) | api-service (wrong) | slow_db_query (right) | postgres (right) | cause: **no**; component: **no** |
+| slow_db_query_v2 | slow_db_query | slow_db_query (right) | order-service (wrong) | bad_code_deploy (wrong) | api-service (wrong) | cause: **no**; component: **no** |
+| slow_db_query_v6 | slow_db_query | slow_db_query (right) | order-service (wrong) | bad_code_deploy (wrong) | api-service (wrong) | cause: **no**; component: **no** |
+| network_latency_v1 | network_latency | bad_code_deploy (wrong) | api-service (wrong) | bad_code_deploy (wrong) | api-service (wrong) | cause: yes; component: yes |
+| network_latency_v2 | network_latency | network_latency (right) | api-service -> order-service (right) | bad_code_deploy (wrong) | api-service (wrong) | cause: **no**; component: **no** |
+| network_latency_v6 | network_latency | bad_code_deploy (wrong) | api-service (wrong) | bad_code_deploy (wrong) | api-service (wrong) | cause: yes; component: yes |
+| bad_config_deploy_v1 | bad_config_deploy | bad_config_deploy (right) | order-service (right) | bad_config_deploy (right) | order-service (right) | cause: yes; component: yes |
+| memory_leak_v2 | memory_leak | memory_leak (right) | api-service (right) | memory_leak (right) | api-service (right) | cause: yes; component: yes |
+
+- Same cause both times: 4 of 8.
+- Same component both times (the component text is identical): 4 of 8.
+- Cause correct: run 0 5 of 8, run 1 3 of 8. Component correct: run 0 3 of 8, run 1 3 of 8.
+- Run 1 used 82 requests, 8 of them HTTP 503 (each retried successfully). No scenario was `provider_failed`, so no
+  attempt 2 was needed.
+- The command also replayed run 0 from the disk cache. The cache never stores an empty reply (the model sometimes
+  returns an empty reply with finish reason MALFORMED_FUNCTION_CALL), so in all 8 scenarios the model was asked again at
+  such a point, and 3 replays ended with a different answer than the original Round 3 (network_latency_v2,
+  slow_db_query_v1, slow_db_query_v2). Those replayed rows are not used in the table; they cost 39 extra requests.
