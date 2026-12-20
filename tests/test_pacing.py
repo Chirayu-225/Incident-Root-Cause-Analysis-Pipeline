@@ -208,12 +208,73 @@ def test_429_and_network_errors_keep_four_attempts(cfg, clock, monkeypatch):
 
 
 def test_the_scenario_time_limit_still_stops_the_longer_waits(cfg, clock, monkeypatch):
-    replies(monkeypatch, default=Resp(503))
+    # A wait after a network error is scenario time. The real waits are 1, 2 and 4 s, so the number of attempts is
+    # raised here to reach a long one (32 s) and check that it stops at a 60 s limit.
+    monkeypatch.setattr("rca.llm.client.OTHER_ATTEMPTS", 10)
+
+    def post(url, **kw):
+        raise httpx.ReadTimeout("slow")
+    monkeypatch.setattr(httpx, "post", post)
     c = LLMClient(cfg)
-    c.start_scenario(100)  # 5 + 10 + 20 + 40 = 75 s fit; the 60 s wait does not
+    c.start_scenario(60)  # 1 + 2 + 4 + 8 + 16 = 31 s fit; the next wait, 32 s, does not fit in the 29 s left
     with pytest.raises(ScenarioTimeout):
         ask(c, 0)
-    assert clock.slept == [5, 10, 20, 40]
+    assert clock.slept == [1, 2, 4, 8, 16] and c.provider_waited == 0 and c.provider_failed is None
+
+
+# ---------- waits for provider errors are not scenario time ----------
+@pytest.mark.parametrize("failure, count, waited", [
+    (Resp(503), 5, 135),                                 # 5 + 10 + 20 + 40 + 60
+    (Resp(429, headers={"retry-after": "30"}), 3, 90),   # a 429 that names its wait
+])
+def test_provider_waits_do_not_count_toward_the_scenario_limit(cfg, clock, monkeypatch, failure, count, waited):
+    replies(monkeypatch, *[failure] * count, ok())
+    c = LLMClient(cfg)
+    c.start_scenario(60)  # the waits alone are longer than the whole limit
+    ask(c, 0)
+    assert c.provider_waited == waited and sum(clock.slept) == waited
+    assert c.deadline == NOON + 60 + waited
+
+
+def test_pacing_waits_still_count_toward_the_scenario_limit(cfg, clock, monkeypatch):
+    replies(monkeypatch, default=ok())
+    c = LLMClient(cfg, provider="pa", model="ma2")  # rpm 5: the 5th request in a minute waits 60 s
+    c.start_scenario(30)
+    for n in range(4):
+        ask(c, n)
+    with pytest.raises(ScenarioTimeout):
+        ask(c, 4)
+    assert c.provider_waited == 0
+
+
+def test_over_600_s_of_provider_waits_is_provider_failed_not_timeout(snaps, tmp_path, cfg, monkeypatch):
+    one_busy_reply = [Resp(503)] * 5 + [ok(CALL)]  # every call waits 135 s, then succeeds
+    seen = replies(monkeypatch, *one_busy_reply * 6, default=ok(FINAL))
+    made = use_client(monkeypatch, cfg)
+    r = run("agent", snaps, "all", 1, tmp_path / "out", timeout_s=300)[0]  # 600 s of waiting, 300 s limit
+    assert r["status"] == "provider_failed" and "over 600 s" in r["error"] and r["report"] is None
+    assert made[0].provider_waited > 600 and made[0].provider_failed
+    assert len(seen) == 4 * 6 + 4  # 4 calls of 6 requests, then 4 failures in the 5th call (its 4th wait passes 600 s)
+    assert "The provider failed" in summarize([r])
+
+
+def test_a_timeout_for_any_other_reason_stays_a_timeout(snaps, tmp_path, cfg, monkeypatch, clock):
+    def slow(url, **kw):  # the model is slow: this is scenario time
+        clock.now += 200
+        return ok(CALL)
+    monkeypatch.setattr(httpx, "post", slow)
+    use_client(monkeypatch, cfg)
+    r = run("agent", snaps, "all", 1, tmp_path / "out", timeout_s=300)[0]
+    assert r["status"] == "timeout" and "timeout" in r["error"]
+
+
+def test_a_short_provider_wait_limit_can_be_set(cfg, clock, monkeypatch):
+    cfg["max_provider_wait_s"] = 20
+    replies(monkeypatch, default=Resp(503))
+    c = LLMClient(cfg)
+    with pytest.raises(LLMError, match="waited 35 s in total for provider errors"):
+        ask(c, 0)
+    assert clock.slept == [5, 10, 20] and c.provider_failed
 
 
 # ---------- the daily count and guard ----------

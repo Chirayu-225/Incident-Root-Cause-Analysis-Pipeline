@@ -2,7 +2,7 @@
 
 grid_step_s: 15          # scrape step; all timestamps align to this grid
 max_steps: 12            # tool calls per incident for the agent
-scenario_timeout_s: 300  # wall-clock limit per scenario; a scenario over it is marked "timeout"
+scenario_timeout_s: 300  # wall-clock limit per scenario; a scenario over it is marked "timeout". Waits after a 5xx or 429 do not count.
 token_budget: 120000     # prompt + completion tokens per agent run; over it the run is marked "budget"
 max_rows: 50             # max log lines / list items returned by a tool
 db_pool_max: 10          # order-service DB pool size (used by the rules baseline)
@@ -56,6 +56,7 @@ llm:
   max_tokens: 1500
   cache_dir: .cache/llm  # every response is cached per run number; repeating the same run costs nothing
   min_interval_s: 2.5    # pause between live calls (free-tier rate limits)
+  max_provider_wait_s: 600  # total wait per scenario after 5xx / 429; over it the scenario is provider_failed
   max_wait_s: 60         # longest wait for a provider; a longer retry-after ends the call (or uses the fallback, if set)
   timeout_s: 60
 

@@ -76,11 +76,23 @@ def test_deadline_stops_calls(tmp_path, monkeypatch):
 
 
 def test_deadline_stops_a_wait(tmp_path, monkeypatch):
-    monkeypatch.setattr(httpx, "post", lambda url, **kw: Resp(503, headers={"retry-after": "30"}))
+    # A wait after a network error is scenario time (a wait after a 5xx or 429 is not: tests/test_pacing.py).
+    now, slept = [1000.0], []
+
+    def sleep(seconds):  # a fake clock: sleeping moves time forward, so the deadline arithmetic is real
+        slept.append(seconds)
+        now[0] += seconds
+
+    def post(url, **kw):
+        raise httpx.ReadTimeout("slow")
+    monkeypatch.setattr(time, "time", lambda: now[0])
+    monkeypatch.setattr(time, "sleep", sleep)
+    monkeypatch.setattr(httpx, "post", post)
     c = client(tmp_path, monkeypatch, max_wait_s=60)
-    c.start_scenario(5)  # a 30 s wait does not fit in 5 s
+    c.start_scenario(5)  # the waits of 1 s and 2 s fit; the next one, 4 s, does not fit in the 2 s that are left
     with pytest.raises(ScenarioTimeout):
         c.complete([{"role": "user", "content": "hi"}], Action)
+    assert slept == [1, 2]
 
 
 class TimingOut:

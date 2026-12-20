@@ -11,7 +11,9 @@
   error, then fails (or switches provider, if a fallback is set). A wait longer
   than max_wait_s (a daily quota, for example) fails at once.
 - Every call is logged with its provider and model. A fallback is shown as an error.
-- An optional scenario deadline stops all calls and waits (ScenarioTimeout).
+- An optional scenario deadline stops all calls and waits (ScenarioTimeout). Time spent waiting after a 5xx or a
+  429 does not count toward it. A scenario that waited more than max_provider_wait_s (600) in total for provider
+  errors ends with a provider failure (ProviderWaitLimit), never with a timeout.
 - Output is validated with Pydantic; one repair retry on invalid JSON.
 - Every HTTP attempt is recorded in `LLMClient.trace` (messages sent, raw reply, tokens, status, waits) so a run
   can be inspected afterwards (rca/eval/trace.py). Recording changes no behaviour.
@@ -39,6 +41,10 @@ from rca.llm.limits import DailyUsage, Pacer
 
 class LLMError(RuntimeError):
     pass
+
+
+class ProviderWaitLimit(LLMError):
+    """The scenario waited too long in total for provider errors. A provider failure, not a model failure."""
 
 
 class InvalidOutput(LLMError):
@@ -162,6 +168,8 @@ class LLMClient:
         self.daily = DailyUsage(ROOT / usage_file if usage_file else self.cache_dir.parent / "usage.json")
         self.max_wait = cfg.get("max_wait_s", 60)  # longest single wait before switching provider
         self.offline = offline  # True = cache only, never call the network
+        self.max_provider_wait = cfg.get("max_provider_wait_s", 600)  # total per scenario
+        self.provider_waited = 0.0
         self.deadline: float | None = None
         self.run = 0  # part of the cache key, set by start_scenario
         self._last_call = 0.0
@@ -175,6 +183,7 @@ class LLMClient:
         self.trace = []
         self.provider_failed = None
         self.scenario_requests = 0
+        self.provider_waited = 0.0
 
     def end_scenario(self) -> None:
         self.deadline = None
@@ -192,6 +201,16 @@ class LLMClient:
         if left is not None and seconds >= left:
             raise ScenarioTimeout("scenario time limit reached while waiting for the provider")
         time.sleep(seconds)
+
+    def _wait_for_provider(self, seconds: float) -> None:
+        """Wait after a 5xx or a 429. The wait is not scenario time: the deadline moves by the same amount."""
+        time.sleep(seconds)
+        self.provider_waited += seconds
+        if self.deadline is not None:
+            self.deadline += seconds
+        if self.provider_waited > self.max_provider_wait:
+            raise ProviderWaitLimit(f"waited {self.provider_waited:.0f} s in total for provider errors "
+                                    f"(over {self.max_provider_wait:.0f} s)")
 
     # ---------- request limits ----------
     @staticmethod
@@ -354,7 +373,7 @@ class LLMClient:
                     raise LLMError(f"{last}, retry-after {delay:.0f} s is over the {self.max_wait:.0f} s cap")
                 log(f"{p['provider']} {last}, retrying in {delay:.0f} s")
                 entry["waited_s"] = delay
-                self._sleep(delay)
+                self._wait_for_provider(delay)
                 continue
             if r.status_code == 400 and "output_parse_failed" in r.text:  # Groq could not parse the model output
                 last = "HTTP 400 output_parse_failed"

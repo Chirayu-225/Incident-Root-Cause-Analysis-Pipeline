@@ -51,7 +51,8 @@ it. There is no fallback. Temperature 0. Every reply is cached on disk per
 run number: repeating a command is free and reproducible, while `--runs 3` makes three independent runs.
 
 Each model has its free-tier limits in `config/settings.yaml`. The client paces requests 20% under the per-minute
-limits and counts requests per Pacific day. A pacing wait counts toward the scenario time limit. Each result records
+limits and counts requests per Pacific day. A pacing wait counts toward the scenario time limit; a wait after a 5xx or 429 does not. A scenario that waited more
+than 600 s in total for provider errors ends as `provider_failed`, never as `timeout`. Each result records
 the configured model and the model that answered; if they differ, its status is `model_mismatch`. A run stopped by
 `--max-requests` or `--max-requests-total` is a `budget_stop`, and a run that the API failed under `--no-fallback`
 is `provider_failed`. Neither is scored; the report lists them separately. Two invalid replies in a row are the
