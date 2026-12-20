@@ -172,8 +172,10 @@ None of this has run against real services. These are the places I expect to bre
    500. At 20 requests per second there are thousands of traces, so the counts will differ. Both sides need the
    same cap and the same order.
 10. `/api/traces/<id>` may answer in protobuf unless the request has `Accept: application/json`.
-11. Traces appear in search a while after they end. `flush_s: 30` may be too short, so the last traces are missing.
-    Raise it in `eval/scenarios.yaml`.
+11. Traces appear in search a while after they end. The recording waits `flush_s` seconds before it reads the data.
+    `eval/scenarios.yaml` sets `flush_s: 180`, and all snapshots were recorded with it. 30 s was not enough in
+    `bad_config_deploy_v1`: hung requests finish in a burst when the fault ends. If the last traces are still
+    missing, raise `flush_s` there.
 
 **New scenario variations (also unverified)**
 
