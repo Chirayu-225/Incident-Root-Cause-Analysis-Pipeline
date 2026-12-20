@@ -102,7 +102,7 @@ def run(method: str, snapshots: Path, split: str, runs: int, out_dir: Path, offl
                     if llm:
                         llm.end_scenario()
                 if llm and llm.provider_failed and out.get("status") == "error":
-                    out["status"] = "provider_failed"  # no fallback: the primary provider failed
+                    out["status"] = "provider_failed"  # no fallback: the only provider failed
                 answered = sorted({e["answered_model"] for e in llm.trace if e["answered_model"]}) if llm else []
                 mismatch = bool(llm) and any(e["answered_model"] not in (None, e["model"]) for e in llm.trace)
                 if mismatch and out.get("status", "ok") == "ok":

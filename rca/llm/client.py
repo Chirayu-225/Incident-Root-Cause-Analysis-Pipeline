@@ -14,9 +14,10 @@
 - Output is validated with Pydantic; one repair retry on invalid JSON.
 - Every HTTP attempt is recorded in `LLMClient.trace` (messages sent, raw reply, tokens, status, waits) so a run
   can be inspected afterwards (rca/eval/trace.py). Recording changes no behaviour.
-- `no_fallback=True` (or the env var RCA_NO_FALLBACK=1) uses the primary provider only: a failure ends the call
-  with an LLMError and sets `provider_failed`; the fallback is never tried. Two invalid replies in a row are the
-  model's failure: they do not set `provider_failed`, so the run is still scored.
+- `no_fallback=True` (or the env var RCA_NO_FALLBACK=1) uses the primary provider only; the fallback is never tried.
+  When only one provider is left (no fallback set, or no_fallback), a provider failure (HTTP 5xx, timeouts, 429 after
+  retries) ends the call with an LLMError and sets `provider_failed`. Two invalid replies in a row are the model's
+  failure: they do not set `provider_failed`, so the run is still scored.
 """
 from __future__ import annotations
 
@@ -160,7 +161,7 @@ class LLMClient:
         self.run = 0  # part of the cache key, set by start_scenario
         self._last_call = 0.0
         self.trace: list[dict] = []           # one entry per HTTP attempt (or disk-cache hit)
-        self.provider_failed: str | None = None   # set when no_fallback is on and the primary provider failed
+        self.provider_failed: str | None = None   # set when the only provider failed (no fallback)
 
     # ---------- scenario time limit ----------
     def start_scenario(self, seconds: float | None, run: int = 0) -> None:
@@ -247,7 +248,7 @@ class LLMClient:
             log(f"call ok: {meta['provider']}:{meta['model']} cached={meta['cached']} tokens={tokens}")
             return obj, meta
         why = "; ".join(errors) or "no provider configured"
-        if self.no_fallback and not invalid:
+        if len(self.providers) == 1 and not invalid:  # no fallback left to try
             self.provider_failed = why
         raise LLMError(why)
 

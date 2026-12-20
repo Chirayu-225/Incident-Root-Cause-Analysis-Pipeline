@@ -231,6 +231,36 @@ def test_only_a_provider_failure_leaves_the_accuracy(snaps, tmp_path, cfg, monke
     assert ("The provider failed" in text) is (scored == 0)
 
 
+@pytest.mark.parametrize("reply", [Resp(503), Resp(429), Resp(400, {"error": "bad"})])
+def test_provider_errors_are_provider_failed_without_the_no_fallback_option(snaps, tmp_path, cfg, monkeypatch, reply):
+    replies(monkeypatch, default=reply)
+    use_client(monkeypatch, cfg)  # cfg has no fallback and the option is not passed
+    r = run("agent", snaps, "all", 1, tmp_path / "out")[0]
+    assert r["status"] == "provider_failed" and r["no_fallback"] is False and r["report"] is None
+
+
+def test_a_timeout_after_retries_is_provider_failed(snaps, tmp_path, cfg, monkeypatch):
+    def post(url, **kw):
+        raise httpx.ReadTimeout("slow")
+    monkeypatch.setattr(httpx, "post", post)
+    use_client(monkeypatch, cfg)
+    assert run("agent", snaps, "all", 1, tmp_path / "out")[0]["status"] == "provider_failed"
+
+
+def test_two_invalid_replies_stay_a_model_failure_without_the_option(snaps, tmp_path, cfg, monkeypatch):
+    replies(monkeypatch, default=ok("not json"))
+    use_client(monkeypatch, cfg)
+    r = run("agent", snaps, "all", 1, tmp_path / "out")[0]
+    assert r["status"] == "error" and r["category_correct"] is False
+
+
+def test_with_a_fallback_set_a_double_failure_is_not_provider_failed(snaps, tmp_path, cfg, monkeypatch):
+    cfg["fallback"] = {"provider": "pb", "model": "mb"}
+    replies(monkeypatch, default=Resp(503))
+    use_client(monkeypatch, cfg)
+    assert run("agent", snaps, "all", 1, tmp_path / "out")[0]["status"] == "error"
+
+
 # ---------- the model that answered ----------
 @pytest.mark.parametrize("answered, status, mismatch", [
     ("ma", "ok", False), ("models/ma", "ok", False), ("other-model", "model_mismatch", True)])
