@@ -64,33 +64,36 @@ files (all except `bad_config_deploy_v2`).
 
 **Results.** Round 0 column: the answer in Round 0 and whether it was correct.
 
-| Scenario | Truth | Round 0 | Round 1 answer | Round 1 correct | Requests | Seconds | Status | Change |
-|---|---|---|---|---|---|---|---|---|
-| bad_code_deploy_v1 | bad_code_deploy | bad_code_deploy (yes) | bad_code_deploy | yes | 6 | 14.78 | ok |  |
-| bad_code_deploy_v2 | bad_code_deploy | bad_code_deploy (yes) | bad_code_deploy | yes | 5 | 11.41 | ok |  |
-| bad_code_deploy_v6 | bad_code_deploy | bad_code_deploy (yes) | bad_code_deploy | yes | 9 | 52.78 | ok |  |
-| bad_config_deploy_v1 | bad_config_deploy | slow_db_query (no) | slow_db_query | no | 11 (2 HTTP 503) | 59.32 | ok |  |
-| bad_config_deploy_v2 | bad_config_deploy | bad_config_deploy (yes) | bad_config_deploy | yes | 5 | 12.26 | ok |  |
-| memory_leak_v1 | memory_leak | memory_leak (yes) | memory_leak | yes | 11 (1 HTTP 503) | 57.82 | ok |  |
-| memory_leak_v2 | memory_leak | bad_code_deploy (no) | bad_code_deploy | no | 8 | 48.88 | ok |  |
-| memory_leak_v6 | memory_leak | memory_leak (yes) | memory_leak | yes | 11 | 58.3 | ok |  |
-| network_latency_v1 | network_latency | bad_code_deploy (no) | bad_code_deploy | no | 14 | 63.76 | ok |  |
-| network_latency_v2 | network_latency | bad_code_deploy (no) | network_latency | yes | 18 (2 HTTP 503) | 102.98 | ok | **changed: no -> yes** |
-| network_latency_v6 | network_latency | bad_code_deploy (no) | bad_code_deploy | no | 13 (1 HTTP 503) | 66.22 | ok |  |
-| queue_backlog_v1 | queue_backlog | queue_backlog (yes) | queue_backlog | yes | 11 | 54.32 | ok |  |
-| queue_backlog_v2 | queue_backlog | none (no) | queue_backlog | yes | 14 | 67.05 | ok | **changed: no -> yes** |
-| queue_backlog_v6 | queue_backlog | queue_backlog (yes) | queue_backlog | yes | 9 | 49.42 | ok |  |
-| slow_db_query_v1 | slow_db_query | slow_db_query (yes) | slow_db_query | yes | 14 (2 HTTP 503) | 67.92 | ok |  |
-| slow_db_query_v2 | slow_db_query | bad_code_deploy (no) | slow_db_query | yes | 13 | 63.18 | ok | **changed: no -> yes** |
-| slow_db_query_v6 | slow_db_query | slow_db_query (yes) | none | not scored | 11 (6 HTTP 503) | 78.84 | provider_failed | **changed: yes -> not scored** |
+| Scenario | Truth | Round 0 cause | Round 0 component | Round 1 cause | Round 1 correct | Round 1 component | Requests | Seconds | Status | Change |
+|---|---|---|---|---|---|---|---|---|---|---|
+| bad_code_deploy_v1 | bad_code_deploy | bad_code_deploy (yes) | yes | bad_code_deploy | yes | yes | 6 | 14.78 | ok |  |
+| bad_code_deploy_v2 | bad_code_deploy | bad_code_deploy (yes) | yes | bad_code_deploy | yes | yes | 5 | 11.41 | ok |  |
+| bad_code_deploy_v6 | bad_code_deploy | bad_code_deploy (yes) | yes | bad_code_deploy | yes | yes | 9 | 52.78 | ok |  |
+| bad_config_deploy_v1 | bad_config_deploy | slow_db_query (no) | yes | slow_db_query | no | yes | 11 (2 HTTP 503) | 59.32 | ok |  |
+| bad_config_deploy_v2 | bad_config_deploy | bad_config_deploy (yes) | yes | bad_config_deploy | yes | yes | 5 | 12.26 | ok |  |
+| memory_leak_v1 | memory_leak | memory_leak (yes) | yes | memory_leak | yes | yes | 11 (1 HTTP 503) | 57.82 | ok |  |
+| memory_leak_v2 | memory_leak | bad_code_deploy (no) | yes | bad_code_deploy | no | yes | 8 | 48.88 | ok |  |
+| memory_leak_v6 | memory_leak | memory_leak (yes) | yes | memory_leak | yes | yes | 11 | 58.3 | ok |  |
+| network_latency_v1 | network_latency | bad_code_deploy (no) | no | bad_code_deploy | no | no | 14 | 63.76 | ok |  |
+| network_latency_v2 | network_latency | bad_code_deploy (no) | no | network_latency | yes | no | 18 (2 HTTP 503) | 102.98 | ok | **changed: no -> yes** |
+| network_latency_v6 | network_latency | bad_code_deploy (no) | no | bad_code_deploy | no | no | 13 (1 HTTP 503) | 66.22 | ok |  |
+| queue_backlog_v1 | queue_backlog | queue_backlog (yes) | yes | queue_backlog | yes | yes | 11 | 54.32 | ok |  |
+| queue_backlog_v2 | queue_backlog | none (no) | no | queue_backlog | yes | yes | 14 | 67.05 | ok | **changed: no -> yes** |
+| queue_backlog_v6 | queue_backlog | queue_backlog (yes) | yes | queue_backlog | yes | yes | 9 | 49.42 | ok |  |
+| slow_db_query_v1 | slow_db_query | slow_db_query (yes) | yes | slow_db_query | yes | yes | 14 (2 HTTP 503) | 67.92 | ok |  |
+| slow_db_query_v2 | slow_db_query | bad_code_deploy (no) | no | slow_db_query | yes | yes | 13 | 63.18 | ok | **changed: no -> yes** |
+| slow_db_query_v6 | slow_db_query | slow_db_query (yes) | yes | none | not scored | not scored | 11 (6 HTTP 503) | 78.84 | provider_failed | **changed: yes -> not scored** |
+| slow_db_query_v6 (attempt 2) | slow_db_query | slow_db_query (yes) | yes | slow_db_query | yes | yes | 11 new (+4 from cache) | 60.16 | ok | same as Round 0 |
 
-- Cause accuracy, scored scenarios only: Round 0 10 of 17 (59%); Round 1 12 of 16 (75%, 95% interval 51% to 90%).
-  `slow_db_query_v6` is not scored in Round 1 (see below), so the fair comparison is on the 16 scenarios scored in
-  both rounds: 9 of 16 in Round 0, 12 of 16 in Round 1.
+- Cause accuracy on all 17 scenarios (for `slow_db_query_v6`, attempt 2 counts): Round 0 10 of 17 (59%, 95% interval 36% to 78%); Round 1 13 of 17 (76%, 95% interval 53% to 90%). Component accuracy: Round 0 12 of 17 (71%); Round 1 14 of 17 (82%).
+  On the 16 scenarios that were scored at the first attempt: 9 of 16 in Round 0, 12 of 16 in Round 1.
 - Of the 5 `bad_code_deploy`-on-api-service wrong answers from Round 0, 2 are now correct (`network_latency_v2`,
   `slow_db_query_v2`) and 3 are unchanged (`memory_leak_v2`, `network_latency_v1`, `network_latency_v6`).
 - `queue_backlog_v2` also changed (an invalid-format error in Round 0, correct now). The new paragraph is not about
   that scenario. Each scenario ran once, so this change may be run-to-run variation.
-- `slow_db_query_v6`: `provider_failed` after six HTTP 503 errors in a row. It is not scored and not counted as wrong.
+- `slow_db_query_v6`, attempt 1: `provider_failed` after six HTTP 503 errors in a row. It is not scored and not counted as wrong.
   In Round 0 it was correct. In total Round 1 had 14 HTTP 503 answers in 183 requests; Round 0 had none.
-- No scenario was run more than once; the numbers are small and not a measure of the prompt's effect.
+- `slow_db_query_v6`, attempt 2 (run again once with the same prompt and options, before any other change): correct, with
+  the right component; 11 new requests, all HTTP 200. The 4 replies that attempt 1 had already received were replayed from the disk
+  cache, so attempt 2 continues attempt 1 from where the provider failed.
+- No other scenario was run more than once; the numbers are small and not a measure of the prompt's effect.
