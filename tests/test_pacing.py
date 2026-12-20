@@ -335,6 +335,11 @@ def test_real_settings_have_limits_and_no_fallback(tmp_path):
     assert limits == {("groq", "openai/gpt-oss-120b"): (10, 8000, 100),
                       ("gemini", "gemma-4-31b-it"): (30, 16000, 14400),
                       ("gemini", "gemini-3.5-flash-lite"): (15, 250000, 500)}
-    c = LLMClient(cfg, no_fallback=False)
-    assert len(c.providers) == 1 and c.providers[0]["reasoning_effort"] == "medium"
-    assert c.pacers["groq:openai/gpt-oss-120b"].max_tokens == 6400
+    groq = LLMClient(cfg, no_fallback=False, provider="groq", model="openai/gpt-oss-120b")
+    assert len(groq.providers) == 1 and groq.providers[0]["reasoning_effort"] == "medium"
+    pacer = groq.pacers["groq:openai/gpt-oss-120b"]
+    assert (pacer.max_requests, pacer.max_tokens) == (8, 6400)
+    main = LLMClient(cfg, no_fallback=False)  # the main model, see docs/decisions/0004
+    assert [(p["provider"], p["model"]) for p in main.providers] == [("gemini", "gemini-3.5-flash-lite")]
+    pacer = main.pacers["gemini:gemini-3.5-flash-lite"]
+    assert (pacer.max_requests, pacer.max_tokens) == (12, 200000)
