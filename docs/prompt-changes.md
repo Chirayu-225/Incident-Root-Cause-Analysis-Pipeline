@@ -242,3 +242,41 @@ mention a new rule.
   returns an empty reply with finish reason MALFORMED_FUNCTION_CALL), so in all 8 scenarios the model was asked again at
   such a point, and 3 replays ended with a different answer than the original Round 3 (network_latency_v2,
   slow_db_query_v1, slow_db_query_v2). Those replayed rows are not used in the table; they cost 39 extra requests.
+
+## Final prompt
+
+**The final agent prompt is the Round 3 prompt.** The code is `rca/agent/prompts.py` as of commit `9b8f37a` (Round 3b,
+the last commit that changed it). Round 3 was run at `1a9de91`, which has the same code (it only adds the Round 3 record).
+`f677d3a` is the noise check (a documentation commit). The Round 3 prompt is `DEPLOY_TIMING_RULE` (Rounds 1 and 2),
+`TRACE_GAP_RULE` (3a) and `ALIGNED_EVENT_RULE` (3b), after the category rules. The model is gemini-3.5-flash-lite,
+temperature 0, no fallback. No more prompt rounds are run on the tune split.
+
+**Why the prompt work stops here.** The Round 3 second run (noise check, 8 scenarios, same prompt, same model) shows that
+one run per scenario cannot resolve the differences between rounds:
+- 4 of 8 scenarios gave a different cause in the second run with the same prompt.
+- The number of correct causes on those 8 was 5 in run 0 and 3 in run 1.
+- Replaying run 0 from the cache differed from the original in 3 of 8 scenarios, because the model sometimes returns an
+  empty reply (finish reason MALFORMED_FUNCTION_CALL); an empty reply is not cached, so it is asked again.
+- With one run per scenario, a change of one scenario between rounds cannot be told from run-to-run variation.
+
+**Accuracy per round on the 17 tune scenarios.** One run per scenario, noise about +-2 scenarios. Intervals are Wilson 95%.
+Round 1 uses attempt 2 for `slow_db_query_v6`.
+
+| Round | Change | Cause accuracy | Component accuracy |
+|---|---|---|---|
+| 0 | baseline prompt | 10 of 17 (59%, 36% to 78%) | 12 of 17 (71%, 47% to 87%) |
+| 1 | `DEPLOY_TIMING_RULE`: judge deploy events by when the symptom starts | 13 of 17 (76%, 53% to 90%) | 14 of 17 (82%, 59% to 94%) |
+| 2 | write down the deploy timing before using a deploy event | 13 of 17 (76%, 53% to 90%) | 14 of 17 (82%, 59% to 94%) |
+| 3 | `TRACE_GAP_RULE` and `ALIGNED_EVENT_RULE` | 14 of 17 (82%, 59% to 94%) | 12 of 17 (71%, 47% to 87%) |
+
+**Known failures.**
+- `network_latency_v1` and `network_latency_v6` were wrong in both Round 3 runs (answer `bad_code_deploy` on api-service);
+  they were also wrong in Rounds 0, 1 and 2. `network_latency_v2` flipped between rounds and runs.
+- The agent is lured by the unrelated api-service deploy event (`image updated: api-service 1.4.2 -> 1.4.3`) when it does
+  not write the gap. Example: `slow_db_query_v2`, run 1: it listed the deploy events and answered `bad_code_deploy` after
+  4 requests, and never compared the times.
+- Rule 3a (`TRACE_GAP_RULE`) was never quoted in any thought: 0 of 323 thoughts in the Round 3 run and the noise check.
+  There is no evidence that it is used.
+
+**Future work.** A tool-assisted agent v2, where the tools return the symptom start and the gap, is future work. It is to
+be tested on the v5 scenarios, not on v3 or v4.
