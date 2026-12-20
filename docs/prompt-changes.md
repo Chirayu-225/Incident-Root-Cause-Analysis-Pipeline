@@ -39,3 +39,58 @@ row; it is scored as wrong.
 Three rows (`bad_code_deploy_v1`, `memory_leak_v1`, `network_latency_v1`) were already run in the 2026-12-20 trial
 with the same model, prompt and temperature, so the disk cache replayed their replies: their requests and seconds
 above are the replay, not a new call. Their answers are the trial's answers.
+
+
+## Round 1
+
+- **Date:** 2026-12-20
+- **Model:** gemini-3.5-flash-lite (`gemini`, no fallback), temperature 0
+- **Git hash:** c348dd3 (the Round 1 prompt commit; the run used exactly this code)
+- **File:** `rca/agent/prompts.py`, constant `DEPLOY_TIMING_RULE`. It is added to the tool-using agent's system
+  prompt, right after the category rules. The no-tools baseline prompt is unchanged. Nothing else changed.
+- **Command:** same as Round 0, with `--out results/round1`.
+
+**Text added:**
+
+> A deploy or config event is evidence of the cause only if the symptom starts soon after it. Before you use such an
+> event, find when the symptom started (the first point where the metric leaves its normal level) and compare it with
+> the event time. If the symptom started more than about a minute before or after the event, treat the event as
+> unrelated and look for another cause. Also check that the symptom is on the service that was changed.
+
+**Reason:** 5 of 7 wrong answers in Round 0 were `bad_code_deploy` on api-service with evidence
+`events.0.kind` = image, confidence 0.95 (`memory_leak_v2`, `network_latency_v1`, `v2`, `v6`, `slow_db_query_v2`). The
+snapshots contain an unrelated api-service image event (planned noise, `faults/catalog.yaml` `noise[0]`) in 16 of 17
+files (all except `bad_config_deploy_v2`).
+
+**Results.** Round 0 column: the answer in Round 0 and whether it was correct.
+
+| Scenario | Truth | Round 0 | Round 1 answer | Round 1 correct | Requests | Seconds | Status | Change |
+|---|---|---|---|---|---|---|---|---|
+| bad_code_deploy_v1 | bad_code_deploy | bad_code_deploy (yes) | bad_code_deploy | yes | 6 | 14.78 | ok |  |
+| bad_code_deploy_v2 | bad_code_deploy | bad_code_deploy (yes) | bad_code_deploy | yes | 5 | 11.41 | ok |  |
+| bad_code_deploy_v6 | bad_code_deploy | bad_code_deploy (yes) | bad_code_deploy | yes | 9 | 52.78 | ok |  |
+| bad_config_deploy_v1 | bad_config_deploy | slow_db_query (no) | slow_db_query | no | 11 (2 HTTP 503) | 59.32 | ok |  |
+| bad_config_deploy_v2 | bad_config_deploy | bad_config_deploy (yes) | bad_config_deploy | yes | 5 | 12.26 | ok |  |
+| memory_leak_v1 | memory_leak | memory_leak (yes) | memory_leak | yes | 11 (1 HTTP 503) | 57.82 | ok |  |
+| memory_leak_v2 | memory_leak | bad_code_deploy (no) | bad_code_deploy | no | 8 | 48.88 | ok |  |
+| memory_leak_v6 | memory_leak | memory_leak (yes) | memory_leak | yes | 11 | 58.3 | ok |  |
+| network_latency_v1 | network_latency | bad_code_deploy (no) | bad_code_deploy | no | 14 | 63.76 | ok |  |
+| network_latency_v2 | network_latency | bad_code_deploy (no) | network_latency | yes | 18 (2 HTTP 503) | 102.98 | ok | **changed: no -> yes** |
+| network_latency_v6 | network_latency | bad_code_deploy (no) | bad_code_deploy | no | 13 (1 HTTP 503) | 66.22 | ok |  |
+| queue_backlog_v1 | queue_backlog | queue_backlog (yes) | queue_backlog | yes | 11 | 54.32 | ok |  |
+| queue_backlog_v2 | queue_backlog | none (no) | queue_backlog | yes | 14 | 67.05 | ok | **changed: no -> yes** |
+| queue_backlog_v6 | queue_backlog | queue_backlog (yes) | queue_backlog | yes | 9 | 49.42 | ok |  |
+| slow_db_query_v1 | slow_db_query | slow_db_query (yes) | slow_db_query | yes | 14 (2 HTTP 503) | 67.92 | ok |  |
+| slow_db_query_v2 | slow_db_query | bad_code_deploy (no) | slow_db_query | yes | 13 | 63.18 | ok | **changed: no -> yes** |
+| slow_db_query_v6 | slow_db_query | slow_db_query (yes) | none | not scored | 11 (6 HTTP 503) | 78.84 | provider_failed | **changed: yes -> not scored** |
+
+- Cause accuracy, scored scenarios only: Round 0 10 of 17 (59%); Round 1 12 of 16 (75%, 95% interval 51% to 90%).
+  `slow_db_query_v6` is not scored in Round 1 (see below), so the fair comparison is on the 16 scenarios scored in
+  both rounds: 9 of 16 in Round 0, 12 of 16 in Round 1.
+- Of the 5 `bad_code_deploy`-on-api-service wrong answers from Round 0, 2 are now correct (`network_latency_v2`,
+  `slow_db_query_v2`) and 3 are unchanged (`memory_leak_v2`, `network_latency_v1`, `network_latency_v6`).
+- `queue_backlog_v2` also changed (an invalid-format error in Round 0, correct now). The new paragraph is not about
+  that scenario. Each scenario ran once, so this change may be run-to-run variation.
+- `slow_db_query_v6`: `provider_failed` after six HTTP 503 errors in a row. It is not scored and not counted as wrong.
+  In Round 0 it was correct. In total Round 1 had 14 HTTP 503 answers in 183 requests; Round 0 had none.
+- No scenario was run more than once; the numbers are small and not a measure of the prompt's effect.
