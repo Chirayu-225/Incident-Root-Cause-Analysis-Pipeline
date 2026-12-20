@@ -34,7 +34,9 @@ DEPLOY_TIMING_RULE = (
     "such an event, find when the symptom started (the first point where the metric leaves its normal level) and "
     "compare it with the event time. If the symptom started more than about a minute before or after the event, "
     "treat the event as unrelated and look for another cause. Also check that the symptom is on the service that "
-    "was changed.")
+    "was changed. Before you use such an event, write three numbers in your thought: the time the symptom started, "
+    "the time of the event, and the gap in seconds. If the gap is more than about a minute, do not use the event "
+    "as evidence.")
 
 
 def _common() -> str:
