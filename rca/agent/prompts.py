@@ -28,6 +28,14 @@ CATEGORY_RULES = """Choosing between similar categories:
 - dependency_failure means redis itself is erroring.
 - If postgres is slow, a filling DB pool is a side effect: answer slow_db_query."""
 
+# Round 1 (docs/prompt-changes.md). Only the tool-using agent gets it: the no-tools baseline prompt is unchanged.
+DEPLOY_TIMING_RULE = (
+    "A deploy or config event is evidence of the cause only if the symptom starts soon after it. Before you use "
+    "such an event, find when the symptom started (the first point where the metric leaves its normal level) and "
+    "compare it with the event time. If the symptom started more than about a minute before or after the event, "
+    "treat the event as unrelated and look for another cause. Also check that the symptom is on the service that "
+    "was changed.")
+
 
 def _common() -> str:
     s = settings()
@@ -49,6 +57,8 @@ Tools (all read-only, time in unix seconds):
 {tools}
 
 {_common()}
+
+{DEPLOY_TIMING_RULE}
 
 Report schema:
 {REPORT_SCHEMA}
