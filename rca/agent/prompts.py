@@ -38,6 +38,14 @@ DEPLOY_TIMING_RULE = (
     "the time of the event, and the gap in seconds. If the gap is more than about a minute, do not use the event "
     "as evidence.")
 
+# Round 3a (docs/prompt-changes.md). Agent prompt only.
+TRACE_GAP_RULE = (
+    "To find where time is lost, open a slow trace and compare each slow span with the spans "
+    "inside it. If a caller's span is slow but the span of the service it called is short, the "
+    "time is lost in the call between the two services: the cause is network_latency, and the "
+    "component is 'caller -> callee'. First check that the caller's own memory_mb and cpu_usage "
+    "are normal. If they are not, the slowness may come from the caller itself.")
+
 
 def _common() -> str:
     s = settings()
@@ -61,6 +69,8 @@ Tools (all read-only, time in unix seconds):
 {_common()}
 
 {DEPLOY_TIMING_RULE}
+
+{TRACE_GAP_RULE}
 
 Report schema:
 {REPORT_SCHEMA}
