@@ -54,7 +54,7 @@ llm:
   usage_file: .cache/usage.json  # requests per model per day (Pacific time)
   temperature: 0
   max_tokens: 1500
-  cache_dir: .cache/llm  # every response is cached; repeat runs cost nothing
+  cache_dir: .cache/llm  # every response is cached per run number; repeating the same run costs nothing
   min_interval_s: 2.5    # pause between live calls (free-tier rate limits)
   max_wait_s: 60         # longest wait for a provider; a longer retry-after ends the call (or uses the fallback, if set)
   timeout_s: 60

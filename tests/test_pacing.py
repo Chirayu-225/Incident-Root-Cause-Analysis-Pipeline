@@ -255,6 +255,29 @@ def test_the_answering_model_is_kept_in_the_disk_cache(cfg, monkeypatch):
     assert meta["cached"] and meta["answered_model"] == c.trace[0]["answered_model"] == "other-model"
 
 
+# ---------- repeat runs and the disk cache ----------
+def test_each_run_number_has_its_own_cache_entry(cfg, monkeypatch):
+    seen = replies(monkeypatch, default=ok())
+    c = LLMClient(cfg)
+    cached = []
+    for run_i in (0, 1, 0, 1):
+        c.start_scenario(None, run_i)
+        cached.append(ask(c, "same")[1]["cached"])
+    assert cached == [False, False, True, True] and len(seen) == 2
+    assert seen[0] == seen[1]  # identical requests: the run number is never sent to the API
+
+
+@pytest.mark.parametrize("method, calls", [("agent", 2), ("llm_notools", 1)])
+def test_repeat_runs_are_independent_and_can_resume(snaps, tmp_path, cfg, monkeypatch, method, calls):
+    script = [ok(CALL), ok(FINAL)] if method == "agent" else [ok(FINAL)]
+    seen = replies(monkeypatch, *script * 2)
+    use_client(monkeypatch, cfg)
+    rows = run(method, snaps, "all", 2, tmp_path / "out")
+    assert [r["requests"] for r in rows] == [calls, calls] and len(seen) == 2 * calls
+    rows = run(method, snaps, "all", 2, tmp_path / "out")  # the same command again: every reply is on disk
+    assert [r["requests"] for r in rows] == [0, 0] and len(seen) == 2 * calls
+
+
 # ---------- choosing a model ----------
 def test_provider_and_model_options(cfg):
     assert LLMClient(cfg).providers[0]["model"] == "ma"

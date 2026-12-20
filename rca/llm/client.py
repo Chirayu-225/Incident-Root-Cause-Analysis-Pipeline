@@ -5,7 +5,8 @@
 - `request_cap` limits the HTTP requests of one scenario and `total_cap` those of the whole client (BudgetStop).
 - The model name in each API reply is recorded next to the configured one (`answered_model`).
 
-- Every response is cached on disk (key = provider + full request).
+- Every response is cached on disk (key = provider + full request + run number), so repeat runs are independent
+  and an interrupted run can resume. Run 0 keeps the key without a number: replies cached earlier stay valid.
 - Retries with backoff on 429 and 5xx, then fails (or switches provider, if a fallback is set). A wait longer
   than max_wait_s (a daily quota, for example) fails at once.
 - Every call is logged with its provider and model. A fallback is shown as an error.
@@ -156,12 +157,14 @@ class LLMClient:
         self.max_wait = cfg.get("max_wait_s", 60)  # longest single wait before switching provider
         self.offline = offline  # True = cache only, never call the network
         self.deadline: float | None = None
+        self.run = 0  # part of the cache key, set by start_scenario
         self._last_call = 0.0
         self.trace: list[dict] = []           # one entry per HTTP attempt (or disk-cache hit)
         self.provider_failed: str | None = None   # set when no_fallback is on and the primary provider failed
 
     # ---------- scenario time limit ----------
-    def start_scenario(self, seconds: float | None) -> None:
+    def start_scenario(self, seconds: float | None, run: int = 0) -> None:
+        self.run = run
         self.deadline = time.time() + seconds if seconds else None
         self.trace = []
         self.provider_failed = None
@@ -292,7 +295,8 @@ class LLMClient:
             payload["response_format"] = {"type": "json_object"}
         if p.get("reasoning_effort"):
             payload["reasoning_effort"] = p["reasoning_effort"]
-        digest = hashlib.sha256(json.dumps([p["provider"], payload], sort_keys=True).encode()).hexdigest()
+        key_parts = [p["provider"], payload] + ([{"run": self.run}] if self.run else [])
+        digest = hashlib.sha256(json.dumps(key_parts, sort_keys=True).encode()).hexdigest()
         cache_file = self.cache_dir / f"{digest}.json"
         if cache_file.exists():
             d = json.loads(cache_file.read_text(encoding="utf-8"))

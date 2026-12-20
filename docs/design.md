@@ -47,7 +47,8 @@ value itself and checks the predicate. Ops: `gt`, `lt`, `eq`, `contains`, `ratio
 ## LLM
 
 One model per run, through the OpenAI-compatible API of Groq (default) or Gemini; `--provider` and `--model` choose
-it. There is no fallback. Temperature 0. Every reply is cached on disk, so repeat runs are free and reproducible.
+it. There is no fallback. Temperature 0. Every reply is cached on disk per
+run number: repeating a command is free and reproducible, while `--runs 3` makes three independent runs.
 
 Each model has its free-tier limits in `config/settings.yaml`. The client paces requests 20% under the per-minute
 limits and counts requests per Pacific day. A pacing wait counts toward the scenario time limit. Each result records

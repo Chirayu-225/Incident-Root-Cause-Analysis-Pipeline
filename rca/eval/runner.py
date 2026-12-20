@@ -89,7 +89,7 @@ def run(method: str, snapshots: Path, split: str, runs: int, out_dir: Path, offl
                     return rows
                 t0 = time.time()
                 if llm:
-                    llm.start_scenario(timeout_s)
+                    llm.start_scenario(timeout_s, run_i)
                 try:
                     out = fn(backend, llm)
                 except ScenarioTimeout as e:  # safety net: the method did not catch it
