@@ -32,7 +32,7 @@ BASE = {
 
 SCENARIOS = [
     # file, kind, injected text in logs, alert text (symptom only), truth
-    ("sample_01", "slow_db_query", False, "p95 latency of api-service above 1 s",
+    ("sample_01", "slow_db_query", False, "p95 latency of api-service above 50 ms",
      ("slow_db_query", "order-service -> postgres", ["slow_db_query"], ["postgres"])),
     ("sample_02", "queue_backlog", False, "customers report orders stay in status 'new'",
      ("queue_backlog", "worker-service", ["queue_backlog"], ["worker-service"])),
