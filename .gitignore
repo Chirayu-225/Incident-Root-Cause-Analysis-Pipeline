@@ -40,3 +40,6 @@ settings.local.json
 Thumbs.db
 .idea/
 .vscode/
+
+# built by python -m viewer.build
+viewer/out/
