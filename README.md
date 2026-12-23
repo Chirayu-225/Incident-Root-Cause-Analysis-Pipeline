@@ -39,18 +39,27 @@ model that answered.
 
 ## Results
 
-Holdout scoring is not done yet. Results are added after the run.
+12 holdout scenarios. Fixed rules ran once per scenario, the two LLM methods 3 times.
 
-The tune numbers below are **tune split, not a test result**. The prompt was changed on these 17 scenarios, so they
-say how the prompt developed and nothing about new data. Each scenario ran once, and the noise is about +-2 scenarios.
+| Method | Cause correct (Wilson 95%) | Component correct (Wilson 95%) |
+|---|---|---|
+| Fixed rules | 12/12, 100% (76% to 100%) | 10/12, 83% (55% to 95%) |
+| LLM without tools | 20/36, 56% (40% to 70%) | 23/36, 64% (48% to 78%) |
+| Agent with tools | 29/36, 81% (65% to 90%) | 26/36, 72% (56% to 84%) |
 
-| Prompt | Cause correct (tune split) |
-|---|---|
-| Round 0, first prompt | 10 of 17 |
-| Final prompt (Round 3) | 14 of 17 |
+The intervals of the LLM methods are approximate, because the 3 runs of one scenario are not independent.
 
-A second run of the final prompt on 8 tune scenarios gave a different cause in 4 of them. The full record is in
-`docs/prompt-changes.md`, under "Final prompt".
+- **Fixed rules beat the agent**, on cause (12/12 against 29/36) and on component (10/12 against 26/36).
+- **The agent's lead over the LLM without tools is not statistically significant** with 12 scenarios: better on 5,
+  worse on 2, equal on 5 (two-sided sign test, p = 0.45).
+- **`network_latency` shows the largest gap between the LLM methods:** the agent had the cause right in 5 of 6 runs,
+  the LLM without tools in 0 of 6.
+- **6 of the 36 agent runs ended with invalid output** before their first tool call. They are scored as wrong.
+- **On `slow_db_query` the agent often named the wrong component:** 1 of 6 runs named `postgres`.
+
+Full tables, traces and the run record: [docs/results.md](docs/results.md).
+
+To browse the snapshots and results in one HTML page, see [docs/viewer.md](docs/viewer.md).
 
 ## Quick start (no Docker needed)
 
